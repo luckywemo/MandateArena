@@ -379,7 +379,6 @@ export default function Home(){
     </header>
 
     <main className="wrap">
-      {demo&&<div className="banner"><strong>Demo mode:</strong> Supabase is not connected yet, so the leaderboard and verification records are local to this browser only. The game, map, ballot box and studio work now. Connect Supabase in Vercel to make the leaderboard shared for everyone.</div>}
       {breaking&&<div className="breaking">{breaking}</div>}
       {err&&<div className="error">{err}</div>}
       {msg&&<div className="ok">{msg}</div>}
