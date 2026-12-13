@@ -32,7 +32,13 @@ export async function POST(req){
     if(post.author!==handle) return json({error:"That post author does not match @"+handle+"."},400);
     if(!post.text.includes(expected)) return json({error:"That post does not contain your verification code "+expected+"."},400);
     if(!/#MandateArena/i.test(post.text)) return json({error:"That post must include #MandateArena."},400);
-    if(supabaseReady()) await sb(`verifications?x_handle=eq.${handle}`,{method:"PATCH",body:JSON.stringify({verified:true,verified_at:new Date().toISOString(),updated_at:new Date().toISOString()})});
+    if(supabaseReady()){
+      await sb(`verifications?x_handle=eq.${handle}`,{method:"PATCH",body:JSON.stringify({verified:true,verified_at:new Date().toISOString(),updated_at:new Date().toISOString()})});
+      const ref=normaliseHandle(b.ref);
+      if(ref&&ref!==handle&&validHandle(ref)){
+        try{await sb("referrals?on_conflict=referee",{method:"POST",prefer:"resolution=ignore-duplicates,return=minimal",body:JSON.stringify({referrer:ref,referee:handle})});}catch(e){}
+      }
+    }
     return json({verified:true,demo:!supabaseReady()});
   }
   if(b.action==="status"){

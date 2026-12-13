@@ -83,3 +83,38 @@ alter table public.scores add column if not exists streak int not null default 0
 alter table public.scores add column if not exists streak_bonus int not null default 0;
 alter table public.x_posts add column if not exists day_key text not null default '';
 create index if not exists x_posts_day_idx on public.x_posts(day_key, engagements desc);
+
+-- Referrals: one referrer per referee, attributed at X handle verification.
+create table if not exists public.referrals (
+  id bigint generated always as identity primary key,
+  referrer text not null,
+  referee text not null unique,
+  created_at timestamptz not null default now()
+);
+create index if not exists referrals_referrer_idx on public.referrals(referrer);
+alter table public.referrals enable row level security;
+
+-- Server-stamped move log. One row per played day per campaign; the server
+-- uses it to enforce one move per calendar day and to replay the campaign
+-- deterministically when a score is submitted.
+create table if not exists public.moves (
+  id bigint generated always as identity primary key,
+  x_handle text not null,
+  seed text not null,
+  day int not null,
+  move_date text not null,
+  move_id text not null,
+  travel_zone text not null,
+  debate_pick int,
+  promise_id text,
+  attack_id text,
+  candidate_id text not null,
+  mode text not null default 'season',
+  is_holder boolean not null default false,
+  challenge_code text not null default '',
+  move_secret text not null default '',
+  created_at timestamptz not null default now(),
+  unique(x_handle, seed, day)
+);
+create index if not exists moves_handle_seed_idx on public.moves(x_handle, seed, day);
+alter table public.moves enable row level security;

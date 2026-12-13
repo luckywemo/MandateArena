@@ -1,49 +1,16 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ZONES, CANDIDATES, MOVES, PROMISES, DEBATES, EVENTS, seeded, fmtMoney, normaliseHandle, validHandle, todayKey, streakBonus, SEASON_DAYS } from "@/lib/game";
+import { ZONES, CANDIDATES, MOVES, PROMISES, DEBATES, seeded, fmtMoney, normaliseHandle, validHandle, todayKey, dayDiff, SITE_URL, REF_BONUS } from "@/lib/game";
+import { byId, initShares, national, leaderOf, applyMove, applyMissedDays } from "@/lib/engine";
 
-const byId = (id) => CANDIDATES.find(c => c.id === id);
 const initials = (name) => name.split(" ").map(w => w[0]).slice(0,2).join("");
-function lagosDate(offset=0){ const d=new Date(new Date().toLocaleString("en-US",{timeZone:"Africa/Lagos"})); d.setDate(d.getDate()+offset); return d.toLocaleDateString("en-CA"); }
-function dayDiff(a,b){ return Math.round((new Date(b)-new Date(a))/86400000); }
+function lagosDate(offset=0){ const d=new Date(todayKey()+"T12:00:00"); d.setDate(d.getDate()+offset); return d.toLocaleDateString("en-CA"); }
 async function api(path, body){
   const r = await fetch(path, body ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)} : undefined);
   const j = await r.json().catch(()=>({}));
   if(!r.ok) throw new Error(j.error || "Something went wrong. Try again.");
   return j;
 }
-function initShares(rng){
-  const shares={};
-  for(const z of ZONES){
-    shares[z]={};
-    for(const c of CANDIDATES){
-      let v=100/7 + (rng()-0.5)*1.2;
-      if(c.home===z) v+=5.7;
-      if(c.weak===z) v-=5.3;
-      shares[z][c.id]=Math.max(3,v);
-    }
-    normaliseZone(shares,z);
-  }
-  return shares;
-}
-function normaliseZone(shares,z){
-  const total=Object.values(shares[z]).reduce((a,b)=>a+b,0);
-  for(const id in shares[z]) shares[z][id]=shares[z][id]/total*100;
-}
-function gain(shares,zone,candId,delta){
-  const others=CANDIDATES.filter(c=>c.id!==candId);
-  shares[zone][candId]=Math.min(62,Math.max(2,shares[zone][candId]+delta));
-  const rest=100-shares[zone][candId];
-  const otherTotal=others.reduce((a,c)=>a+shares[zone][c.id],0)||1;
-  for(const c of others) shares[zone][c.id]=Math.max(1.5,shares[zone][c.id]/otherTotal*rest);
-  normaliseZone(shares,zone);
-}
-function national(shares){
-  const out={};
-  for(const c of CANDIDATES) out[c.id]=ZONES.reduce((a,z)=>a+shares[z][c.id],0)/ZONES.length;
-  return out;
-}
-function leaderOf(shares,zone){ return [...CANDIDATES].sort((a,b)=>shares[zone][b.id]-shares[zone][a.id])[0]; }
 
 const ZONE_SHAPES={
   "North West":"20,34 282,20 302,172 42,192",
@@ -124,9 +91,12 @@ export default function Home(){
   const xTotal=xPosts.reduce((a,p)=>a+(p.engagements||0),0);
 
   useEffect(()=>{ (async()=>{
-    try{ const s=await api("/api/status"); setDemo(Boolean(s.demo)); }catch{ setDemo(true); }
+    try{ const ref=normaliseHandle(new URLSearchParams(location.search).get("ref")); if(validHandle(ref)) localStorage.setItem("arena-ref",ref); }catch{}
+    let isDemo=true;
+    try{ const s=await api("/api/status"); isDemo=Boolean(s.demo); setDemo(isDemo); }catch{ setDemo(true); }
+    let saved=null;
     try{
-      const saved=JSON.parse(localStorage.getItem("arena-14day")||"null");
+      saved=JSON.parse(localStorage.getItem("arena-14day")||"null");
       if(saved){
         setTerms(Boolean(saved.terms)); setHandle(saved.handle||""); setSavedHandle(saved.savedHandle||"");
         setVerified(Boolean(saved.verified)); setHolder(Boolean(saved.holder)); setCandidateId(saved.candidateId||"obi");
@@ -136,6 +106,14 @@ export default function Home(){
         if(saved.game?.travelZone) setTravelZone(saved.game.travelZone);
       }
     }catch{}
+    if(!isDemo&&saved?.savedHandle){
+      try{
+        const j=await api("/api/x-campaign",{action:"mine",handle:saved.savedHandle});
+        if(j.code) setXCode(j.code);
+        const rows=(j.posts||[]).map(p=>({postId:p.post_id,url:p.post_url,likes:p.likes,replies:p.replies,reposts:p.reposts,quotes:p.quotes,engagements:p.engagements}));
+        setXPosts(prev=>{const ids=new Set(rows.map(p=>p.postId));return [...rows,...prev.filter(p=>!ids.has(p.postId))];});
+      }catch{}
+    }
     loaded.current=true;
   })(); },[]);
 
@@ -149,13 +127,9 @@ export default function Home(){
 
   // Missed day penalty, once per calendar day
   useEffect(()=>{
-    if(!game||game.finished||!game.lastMoveDate) return;
-    const gap=dayDiff(game.lastMoveDate,effectiveToday);
-    if(gap>=2&&game.missedAppliedFor!==effectiveToday){
-      const shares=JSON.parse(JSON.stringify(game.shares));
-      const rng=seeded(game.seed+"-missed-"+effectiveToday);
-      const missed=Math.min(5,gap-1);
-      for(let i=0;i<missed;i++) for(const c of CANDIDATES.filter(c=>c.id!==game.candidateId)) gain(shares,c.home,c.id,0.35+rng()*0.4);
+    if(!game||game.finished||!game.lastMoveDate||game.missedAppliedFor===effectiveToday) return;
+    const {shares,missed}=applyMissedDays(game,effectiveToday);
+    if(missed){
       setGame({...game,shares,streak:0,missedAppliedFor:effectiveToday,fx:"shake",log:[{day:game.day,text:`You missed ${missed} campaign day${missed>1?"s":""}. Rivals campaigned while you were away and gained ground. Your streak has reset.`},...game.log]});
       setBreaking("Breaking: rivals gained ground while your campaign was quiet.");
     }
@@ -168,17 +142,17 @@ export default function Home(){
     if(demo||rows.length===0){
       const local=JSON.parse(localStorage.getItem("arena-local-scores")||"[]");
       const today=todayKey();
-      const filtered=local.filter(r=>scope==="alltime"||(scope==="daily"&&r.dayKey===today)||(scope==="weekly"&&dayDiff(r.dayKey,today)<7&&dayDiff(r.dayKey,today)>=0));
+      const filtered=local.filter(r=>scope==="alltime"||(scope==="daily"&&r.dayKey===today&&r.mode==="daily")||(scope==="weekly"&&dayDiff(r.dayKey,today)<7&&dayDiff(r.dayKey,today)>=0&&r.mode!=="daily"));
       const best={};
-      for(const r of filtered){ const x=scope==="daily"?(r.xToday||0):(r.xTotal||0); const total=r.points+(scope==="daily"&&r.mode==="daily"?0:x);
-        if(!best[r.handle]||total>best[r.handle].total) best[r.handle]={handle:r.handle,candidate:r.candidate,game:r.points,x:scope==="daily"&&r.mode==="daily"?0:x,total,verified:r.verified,holder:r.holder,streak:r.streak||0}; }
+      for(const r of filtered){ const x=scope==="daily"?0:(r.xTotal||0); const total=r.points+x;
+        if(!best[r.handle]||total>best[r.handle].total) best[r.handle]={handle:r.handle,candidate:r.candidate,game:r.points,x,total,verified:r.verified,holder:r.holder,streak:r.streak||0}; }
       if(scope!=="daily"&&savedHandle&&xTotal>0&&!best[savedHandle]) best[savedHandle]={handle:savedHandle,candidate:byId(candidateId)?.name||"",game:0,x:xTotal,total:xTotal,verified,holder,streak:game?.streak||0};
       rows=Object.values(best).sort((a,b)=>b.total-a.total);
       let prize=0; rows.forEach(r=>{r.prizeRank=r.verified?++prize:null;});
     }
     setBoard(rows);
   }
-  useEffect(()=>{ if(tab==="leaderboard"||tab==="home") loadBoard(boardScope); },[tab]);
+  useEffect(()=>{ if(tab==="leaderboard"||tab==="home") loadBoard(tab==="home"?"daily":boardScope); },[tab]);
 
   function signup(){
     setErr(""); setMsg("");
@@ -197,8 +171,8 @@ export default function Home(){
   }
   async function confirmVerify(){
     setErr(""); try{
-      const j=await api("/api/verify",{action:"confirm",handle:savedHandle||handle,code:verifyCode,postUrl:verifyUrl});
-      if(j.verified){setVerified(true);setMsg("Verified. Your handle now counts for prize ranks.");setBreaking(`Breaking: @${savedHandle||handle} is now a verified campaigner.`);}
+      const j=await api("/api/verify",{action:"confirm",handle:savedHandle||handle,code:verifyCode,postUrl:verifyUrl,ref:localStorage.getItem("arena-ref")||""});
+      if(j.verified){setVerified(true);localStorage.removeItem("arena-ref");setMsg("Verified. Your handle now counts for prize ranks.");setBreaking(`Breaking: @${savedHandle||handle} is now a verified campaigner.`);}
     }catch(e){setErr(e.message);}
   }
 
@@ -210,10 +184,10 @@ export default function Home(){
     const seed=seedOverride||(mode==="daily"?"daily-"+todayKey():mode==="h2h"?(challenge?.seed||"h2h-"+Date.now()):"season-"+savedHandle+"-"+Date.now());
     const rng=seeded(seed);
     const shares=initShares(rng);
-    const g={mode,seed,challengeCode:challenge?.code||"",candidateId,day:1,funds:holder?1250:1000,energy:80,trust:holder?65:60,
+    const g={mode,seed,secret:"s"+Math.random().toString(36).slice(2,12)+Date.now().toString(36),challengeCode:challenge?.code||"",candidateId,day:1,funds:holder?1250:1000,energy:80,trust:holder?65:60,
       shares,endorsed:[],promises:[],streak:0,lastMoveDate:"",lastStreakDate:"",travelZone:cand.home,finished:false,result:null,fx:"",
       log:[{day:1,text:`Day 1 of 14. Your convoy starts in ${cand.home}. Travel to one zone and make one main move today.`}]};
-    setGame(g); setTravelZone(cand.home); setTab("play");
+    setGame(g); setDemoOffset(0); setTravelZone(cand.home); setTab("play");
     setBreaking(`Live: ${cand.name} campaign begins. 14 days to election day.`);
   }
   async function createChallenge(){
@@ -224,97 +198,26 @@ export default function Home(){
   async function joinChallenge(){
     setErr(""); try{ const j=await api("/api/challenges?code="+encodeURIComponent(joinCode.trim()));
       if(!j.challenge&&!demo){setErr("Challenge code not found.");return;}
-      setMode("h2h"); startGame(j.challenge?.seed||("h2h-"+joinCode.trim()),{code:joinCode.trim(),seed:j.challenge?.seed});
+      setMode("h2h"); startGame(j.challenge?.seed||joinCode.trim().toUpperCase(),{code:joinCode.trim(),seed:j.challenge?.seed});
     }catch(e){setErr(e.message);}
   }
 
   const lockedToday=Boolean(game&&!game.finished&&game.lastMoveDate===effectiveToday);
-  function playDay(){
+  async function playDay(){
     if(!game||game.finished) return;
     setErr(""); setMsg("");
     if(lockedToday){setErr("You have made your main move today. Campaign on X now, then come back tomorrow for Day "+game.day+".");return;}
     const cand=byId(game.candidateId);
-    const move=MOVES.find(m=>m.id===moveId);
-    let cost=move.id==="rally"&&cand.id==="tinubu"?187.5:move.cost;
-    let energyCost=Math.max(0,move.energy-(cand.id==="amaechi"?5:0));
-    if(game.funds<cost){setErr(`Not enough funds. ${move.name} costs ${fmtMoney(cost)}, you have ${fmtMoney(game.funds)}. Fundraise today.`);return;}
-    if(game.energy<energyCost){setErr("Not enough energy today. Choose a lighter move.");return;}
-    const rng=seeded(game.seed+"-day-"+game.day+"-"+moveId+"-"+travelZone);
-    const shares=JSON.parse(JSON.stringify(game.shares));
-    let funds=game.funds-cost, trust=game.trust, energy=game.energy-energyCost;
-    let promises=[...game.promises], endorsed=[...game.endorsed];
-    const notes=[];
-    // Promise delivery due today
-    for(const p of promises.filter(p=>p.dueDay<=game.day)){
-      if(funds>=p.delivery){funds-=p.delivery;notes.push(`Promise delivered: ${p.name}. Delivery cost ${fmtMoney(p.delivery)} paid.`);}
-      else{const hit=cand.id==="makinde"?4:8;trust-=hit;notes.push(`Promise delayed: ${p.name}. You could not pay ${fmtMoney(p.delivery)}, trust falls by ${hit}.`);}
-    }
-    promises=promises.filter(p=>p.dueDay>game.day);
-    const zoneFactor=travelZone===cand.home?1.25:travelZone===cand.weak?0.65:1;
-    let fx="drop";
-    if(moveId==="rally"){
-      let d=(1.5+rng()*1.3)*zoneFactor; if(cand.id==="kwankwaso"&&travelZone.startsWith("North"))d*=1.3;
-      gain(shares,travelZone,cand.id,d); notes.push(`Rally in ${travelZone}. Vote share there rises by ${d.toFixed(1)} points.`);
-    }else if(moveId==="debate"){
-      const debate=DEBATES[(game.day-1)%DEBATES.length]; const ans=debate.a[debatePick];
-      gain(shares,travelZone,cand.id,ans[1]*zoneFactor); trust+=ans[2]+(cand.id==="obi"&&ans[2]>0?3:0);
-      notes.push(`Live studio debate. You answered: "${ans[0]}" Trust ${ans[2]>=0?"rises":"falls"} by ${Math.abs(ans[2])}.`);
-    }else if(moveId==="promise"){
-      const p=PROMISES.find(x=>x.id===promiseId); const d=(1.2+rng()*0.9)*zoneFactor;
-      gain(shares,travelZone,cand.id,d); promises.push({name:p.name,delivery:p.delivery,dueDay:game.day+2});
-      notes.push(`Promise made: ${p.name}. Support rises now. Delivery of ${fmtMoney(p.delivery)} is due on Day ${game.day+2}.`);
-    }else if(moveId==="fundraise"){
-      let raised=350+rng()*125; if(cand.id==="atiku")raised*=1.5; funds+=raised; energy=Math.min(100,energy+8);
-      notes.push(`Fundraise day. You raised ${fmtMoney(raised)}. Rivals used the day to campaign, so expect movement against you.`);
-    }else if(moveId==="endorsement"){
-      if(endorsed.includes(travelZone)){setErr("You already have an endorsement in "+travelZone+". Travel to another zone.");return;}
-      endorsed.push(travelZone); const d=2.4*zoneFactor; gain(shares,travelZone,cand.id,d); trust+=2;
-      notes.push(`Endorsement secured in ${travelZone}. Vote share there rises by ${d.toFixed(1)} points, trust rises by 2.`);
-    }else if(moveId==="attack"){
-      const rival=byId(attackId); let d=1.4+rng()*0.8; if(cand.id==="sowore")d*=1.4;
-      for(const z of ZONES) gain(shares,z,cand.id,d*0.35);
-      gain(shares,travelZone,rival.id,-d); trust-=6; fx="shake";
-      notes.push(`Attack ad against ${rival.name}. Their support falls, your trust falls by 6.`);
-    }
-    // Rivals move daily
-    for(const c of CANDIDATES.filter(c=>c.id!==cand.id)){
-      const z=rng()<0.55?c.home:ZONES[Math.floor(rng()*ZONES.length)];
-      gain(shares,z,c.id,0.3+rng()*0.65);
-    }
-    // Surprise event most days
-    if(rng()<0.75){
-      const ev=EVENTS[Math.floor(rng()*EVENTS.length)];
-      gain(shares,travelZone,cand.id,ev[1]); trust+=ev[2]; if(ev[1]<0)fx="shake";
-      notes.push(ev[0]);
-    }
-    trust=Math.max(0,Math.min(100,trust));
-    const streak=(game.lastStreakDate&&dayDiff(game.lastStreakDate,effectiveToday)===1)?game.streak+1:1;
-    const streakNote=streak===3||streak===7||streak===14?` Streak reward unlocked: ${streak} days in a row.`:"";
-    const nextDay=game.day+1;
-    const finished=nextDay>SEASON_DAYS;
-    let result=null;
-    if(finished){
-      const nat=national(shares);
-      const standings=[...CANDIDATES].sort((a,b)=>nat[b.id]-nat[a.id]);
-      const finish=standings.findIndex(c=>c.id===cand.id)+1;
-      const zonesWon=ZONES.filter(z=>leaderOf(shares,z).id===cand.id).length;
-      const finishBonus=[500,200,100,40][finish-1]||0;
-      const votePoints=Math.round(nat[cand.id]*20);
-      const sBonus=streakBonus(streak);
-      const points=votePoints+finishBonus+trust+zonesWon*25+sBonus;
-      result={share:nat[cand.id],finish,zonesWon,finishBonus,votePoints,sBonus,points,standings:standings.map(c=>({id:c.id,name:c.name,party:c.party,color:c.color,share:nat[c.id]}))};
-      notes.push(`Election day. The ballot box opens. You finished ${finish}${finish===1?"st":finish===2?"nd":finish===3?"rd":"th"} with ${nat[cand.id].toFixed(1)}% and ${points} game points.`);
-      submitScore(result,streak,trust);
-    }else{
-      funds+=62.5; energy=Math.min(100,energy+45);
-      notes.push(`Daily top up ${fmtMoney(62.5)} received. Fresh energy for Day ${nextDay}. Come back tomorrow and campaign again.`);
-    }
-    const g={...game,shares,funds:Math.round(funds*10)/10,energy,trust,promises,endorsed,day:Math.min(nextDay,SEASON_DAYS),
-      travelZone,lastMoveDate:effectiveToday,lastStreakDate:effectiveToday,streak,finished,result,fx,
-      log:[{day:game.day,text:notes.join(" ")+streakNote},...game.log]};
+    const r=applyMove(game,{moveId,travelZone,debatePick,promiseId,attackId,moveDate:effectiveToday});
+    if(r.error){setErr(r.error);return;}
+    const {notes,streakNote,result,...rest}=r;
+    const g={...game,...rest,log:[{day:game.day,text:notes.join(" ")+streakNote},...game.log]};
     setGame(g);
-    setBreaking(finished?`Election result: ${cand.name} finishes ${result.finish} with ${result.share.toFixed(1)}%.`:`Day ${game.day} report from ${travelZone}: ${notes[0]}`);
-    setMsg(finished?"Election day is complete. Share your score card and campaign on X.":"Day "+game.day+" complete. Your next main move unlocks tomorrow. Live X campaign is open all day.");
+    setBreaking(r.finished?`Election result: ${cand.name} finishes ${result.finish} with ${result.share.toFixed(1)}%.`:`Day ${game.day} report from ${travelZone}: ${notes[0]}`);
+    setMsg(r.finished?"Election day is complete. Share your score card and campaign on X.":"Day "+game.day+" complete. Your next main move unlocks tomorrow. Live X campaign is open all day.");
+    try{ await api("/api/moves",{handle:savedHandle,seed:game.seed,secret:game.secret,day:game.day,mode:game.mode,candidateId:game.candidateId,holder,challengeCode:game.challengeCode,moveId,travelZone,debatePick,promiseId,attackId}); }
+    catch(e){ setErr("Could not sync this move to the server. If it keeps failing, your final score may not save."); }
+    if(r.finished) submitScore(result,r.streak,r.trust);
   }
   async function submitScore(result,streak,trust){
     const payload={handle:savedHandle,candidate:byId(game.candidateId).name,mode:game.mode,voteShare:result.share,finish:result.finish,trust:Math.round(trust),zonesWon:result.zonesWon,points:result.points,holder,seed:game.seed,challengeCode:game.challengeCode,streak,streakBonus:result.sBonus};
@@ -339,9 +242,10 @@ export default function Home(){
       setMsg(`Counted ${post.engagements} engagements: ${post.likes} likes, ${post.replies} replies, ${post.reposts} reposts, ${post.quotes} quotes. That is ${post.engagements} votes and ${post.engagements} $MDT points, no cap.`);
     }catch(e){setErr(e.message);}
   }
+  const joinLink=()=>SITE_URL+"/?ref="+encodeURIComponent(savedHandle||"friend");
   function shareText(){
-    if(game?.result) return `I campaigned for 14 days in Mandate Arena as ${byId(game.candidateId).name}, finished ${game.result.finish} with ${game.result.share.toFixed(1)}% and ${game.result.points} $MDT points. Every X engagement counts. #MandateArena`;
-    return `I am campaigning daily in Mandate Arena for ${byId(candidateId).name}. 14 days, one move a day, live campaign on X where every engagement counts. ${xCode?"My code is "+xCode+". ":""}#MandateArena`;
+    if(game?.result) return `I just finished my 14 day campaign in Mandate Arena @mandate2027 as ${byId(game.candidateId).name} — finished ${game.result.finish} with ${game.result.share.toFixed(1)}% of the vote and ${game.result.points} $MDT points. Think you can beat me? Play free: ${joinLink()} #MandateArena`;
+    return `I am campaigning daily in Mandate Arena @mandate2027 as ${byId(candidateId).name} — the 14 day Nigerian election game. One move a day, every X engagement counts. ${xCode?"My code is "+xCode+". ":""}Join me: ${joinLink()} #MandateArena`;
   }
   function downloadCard(){
     const c=document.createElement("canvas");c.width=1080;c.height=1080;const x=c.getContext("2d");
@@ -452,8 +356,8 @@ export default function Home(){
             <h3>Verify you own @{savedHandle}</h3>
             <p className="muted">Get a one time code, post it from your X account with #MandateArena, then paste the post link here. Only verified handles count for prizes.</p>
             {!verifyCode?<button className="btn secondary" onClick={requestVerify}>Get my verification code</button>:
-            <div><p>Post this exactly:</p><p><code>{verifyCode} #MandateArena</code></p>
-            <p className="share-row"><a className="btn secondary" target="_blank" rel="noreferrer" href={"https://x.com/intent/post?text="+encodeURIComponent(verifyCode+" #MandateArena")}>Post code on X</a></p>
+            <div><p>Post this exactly:</p><p><code>{verifyCode} #MandateArena @mandate2027 {SITE_URL}</code></p>
+            <p className="share-row"><a className="btn secondary" target="_blank" rel="noreferrer" href={"https://x.com/intent/post?text="+encodeURIComponent(verifyCode+" #MandateArena @mandate2027 "+SITE_URL)}>Post code on X</a></p>
             <label htmlFor="verifyUrl">Paste your verification post link</label>
             <input id="verifyUrl" type="url" value={verifyUrl} onChange={e=>setVerifyUrl(e.target.value)} placeholder="https://x.com/yourhandle/status/..."/>
             <p><button className="btn" onClick={confirmVerify}>Verify my handle</button></p></div>}
@@ -618,7 +522,7 @@ export default function Home(){
           board.map((r,i)=><div className="row" key={r.handle+i} style={r.handle===savedHandle?{background:"#e6f4ea",borderRadius:10,paddingLeft:10,paddingRight:10}:{}}>
             <span className="rank">{i+1}</span>
             <div className="grow"><strong>@{r.handle}</strong> {r.verified?<span className="badge green">Verified</span>:<span className="badge grey">Unverified</span>} {r.holder&&<span className="badge gold">Holder</span>}
-            <div className="small muted">{r.candidate||"Live X campaign"} • Game {r.game} + X {r.x}{r.streak?` • Streak ${r.streak} days`:""}{r.prizeRank?` • Prize rank ${r.prizeRank}`:" • No prize rank"}</div></div>
+            <div className="small muted">{r.candidate||"Live X campaign"} • Game {r.game} + X {r.x}{r.refs?` + Refs ${r.refs}`:""}{r.streak?` • Streak ${r.streak} days`:""}{r.prizeRank?` • Prize rank ${r.prizeRank}`:" • No prize rank"}</div></div>
             <strong>{r.total}</strong></div>)}
           <p><button className="btn secondary" onClick={()=>loadBoard(boardScope)}>Refresh leaderboard</button></p>
         </section>
@@ -630,7 +534,9 @@ export default function Home(){
           <h2 style={{marginTop:16}}>{savedHandle?"@"+savedHandle:"No handle saved yet"}</h2>
           <p>{verified?<span className="badge green">Verified X handle</span>:<span className="badge red">Not verified yet</span>} {holder&&<span className="badge gold">Holder, self declared</span>}</p>
           <p className="muted">Candidate: {byId(game?.candidateId||candidateId).name} • Streak: {game?.streak||0} days • X engagements: {xTotal}{xCode?<> • Campaign code <code>{xCode}</code></>:""}</p>
+          <p className="muted">Invite friends and earn {REF_BONUS} $MDT per verified referral: <code>{joinLink()}</code></p>
           <p className="share-row" style={{justifyContent:"center"}}>
+            <button className="btn secondary" onClick={()=>{navigator.clipboard?.writeText(joinLink());setMsg("Invite link copied.");}}>Copy invite link</button>
             <button className="btn secondary" onClick={()=>setTab("play")}>Go to Play</button>
             <button className="btn secondary" onClick={downloadCard}>Save score card image</button>
           </p>
