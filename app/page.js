@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ZONES, CANDIDATES, MOVES, PROMISES, DEBATES, seeded, fmtMoney, normaliseHandle, validHandle, todayKey, dayDiff, SITE_URL, REF_BONUS } from "@/lib/game";
-import { byId, initShares, national, leaderOf, applyMove, applyMissedDays } from "@/lib/engine";
+import { ZONES, CANDIDATES, MOVES, PROMISES, DEBATES, seeded, fmtMoney, normaliseHandle, validHandle, todayKey, dayDiff, SITE_URL, REF_BONUS, seasonInfo } from "@/lib/game";
+import { byId, initShares, national, leaderOf, applyMove, applyMissedDays, projectResult } from "@/lib/engine";
 
 const initials = (name) => name.split(" ").map(w => w[0]).slice(0,2).join("");
 function lagosDate(offset=0){ const d=new Date(todayKey()+"T12:00:00"); d.setDate(d.getDate()+offset); return d.toLocaleDateString("en-CA"); }
@@ -108,7 +108,13 @@ export default function Home(){
   const [now,setNow]=useState(0);
   const [busy,setBusy]=useState("");
   const [boardLoading,setBoardLoading]=useState(false);
+  const [installEvt,setInstallEvt]=useState(null);
+  const [installDismissed,setInstallDismissed]=useState(false);
+  const [season,setSeason]=useState(null);
   const loaded=useRef(false);
+  const prevLeaders=useRef(null);
+
+  function track(event,meta={}){ try{ fetch("/api/event",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({event,handle:savedHandle||"",meta})}); }catch{} }
 
   const effectiveToday=lagosDate(demoOffset);
   const xTotal=xPosts.reduce((a,p)=>a+(p.engagements||0),0);
@@ -116,7 +122,7 @@ export default function Home(){
   useEffect(()=>{ (async()=>{
     try{ const ref=normaliseHandle(new URLSearchParams(location.search).get("ref")); if(validHandle(ref)) localStorage.setItem("arena-ref",ref); }catch{}
     let isDemo=true;
-    try{ const s=await api("/api/status"); isDemo=Boolean(s.demo); setDemo(isDemo); }catch{ setDemo(true); }
+    try{ const s=await api("/api/status"); isDemo=Boolean(s.demo); setDemo(isDemo); if(!isDemo) setDemoOffset(0); }catch{ setDemo(true); }
     let saved=null;
     try{
       saved=JSON.parse(localStorage.getItem("arena-14day")||"null");
@@ -129,7 +135,7 @@ export default function Home(){
         if(saved.game?.travelZone) setTravelZone(saved.game.travelZone);
       }
     }catch{}
-    if(!isDemo&&saved?.savedHandle){
+    if(!isDemo&&saved?.savedHandle&&saved?.verified){
       try{
         const j=await api("/api/x-campaign",{action:"mine",handle:saved.savedHandle,token:saved.sessionToken||""});
         if(j.code) setXCode(j.code);
@@ -138,7 +144,13 @@ export default function Home(){
       }catch{}
     }
     loaded.current=true;
-  })(); },[]);
+  })();
+    track("visit");
+    if("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(()=>{});
+    const onInstall=e=>{e.preventDefault();setInstallEvt(e);};
+    window.addEventListener("beforeinstallprompt",onInstall);
+    return ()=>window.removeEventListener("beforeinstallprompt",onInstall);
+  },[]);
 
   useEffect(()=>{
     if(!loaded.current) return;
@@ -161,7 +173,7 @@ export default function Home(){
   async function loadBoard(scope=boardScope){
     setBoardScope(scope); setBoardLoading(true);
     let rows=[]; let me=null; let count=0;
-    try{ const j=await api("/api/leaderboard?scope="+scope+"&handle="+encodeURIComponent(savedHandle||"")); rows=j.rows||[]; me=j.you||null; count=j.count||rows.length; }catch(e){ setErr(e.message); }
+    try{ const j=await api("/api/leaderboard?scope="+scope+"&handle="+encodeURIComponent(savedHandle||"")); rows=j.rows||[]; me=j.you||null; count=j.count||rows.length; if(j.season) setSeason(j.season); }catch(e){ setErr(e.message); }
     if(demo||rows.length===0){
       const local=JSON.parse(localStorage.getItem("arena-local-scores")||"[]");
       const today=todayKey();
@@ -187,11 +199,11 @@ export default function Home(){
     if(!terms){setErr("Tick the Terms box first.");return;}
     const h=normaliseHandle(handle);
     if(!validHandle(h)){setErr("Enter your real X handle, letters, numbers and underscore only.");return;}
-    setSavedHandle(h); setHandle(h);
+    setSavedHandle(h); setHandle(h); track("handle_saved");
     setMsg(`Saved as @${h}. This handle is not verified yet. Verify it below so your scores can count for prizes.`);
   }
   async function requestVerify(){
-    setErr(""); setBusy("verify"); try{
+    setErr(""); setBusy("verify"); track("verify_requested"); try{
       const j=await api("/api/verify",{action:"request",handle:savedHandle||handle});
       if(j.verified&&j.needsReconfirm){setVerifyCode(j.code);setMsg("Your handle is already verified. Post this code from your X account to link this device.");}
       else if(j.verified){setVerified(true);setMsg("Your X handle is already verified.");}
@@ -201,7 +213,7 @@ export default function Home(){
   async function confirmVerify(){
     setErr(""); setBusy("verify"); try{
       const j=await api("/api/verify",{action:"confirm",handle:savedHandle||handle,code:verifyCode,postUrl:verifyUrl,ref:localStorage.getItem("arena-ref")||""});
-      if(j.verified){setVerified(true);if(j.token)setSessionToken(j.token);localStorage.removeItem("arena-ref");setMsg("Verified. Your handle now counts for prize ranks.");setBreaking(`Breaking: @${savedHandle||handle} is now a verified campaigner.`);}
+      if(j.verified){setVerified(true);if(j.token)setSessionToken(j.token);localStorage.removeItem("arena-ref");track("verified");setMsg("Verified. Your handle now counts for prize ranks.");setBreaking(`Breaking: @${savedHandle||handle} is now a verified campaigner.`);}
     }catch(e){setErr(e.message);} finally{setBusy("");}
   }
 
@@ -217,6 +229,7 @@ export default function Home(){
       shares,endorsed:[],promises:[],streak:0,lastMoveDate:"",lastStreakDate:"",travelZone:cand.home,finished:false,result:null,fx:"",
       log:[{day:1,text:`Day 1 of 14. Your convoy starts in ${cand.home}. Travel to one zone and make one main move today.`}]};
     setGame(g); setDemoOffset(0); setTravelZone(cand.home); setTab("play");
+    prevLeaders.current=null; track("game_started",{mode});
     setBreaking(`Live: ${cand.name} campaign begins. 14 days to election day.`);
   }
   async function createChallenge(){
@@ -244,7 +257,11 @@ export default function Home(){
     const {notes,streakNote,result,...rest}=r;
     const g={...game,...rest,log:[{day:game.day,text:notes.join(" ")+streakNote},...game.log]};
     setGame(g);
-    setBreaking(r.finished?`Election result: ${cand.name} finishes ${result.finish} with ${result.share.toFixed(1)}%.`:`Day ${game.day} report from ${travelZone}: ${notes[0]}`);
+    // Zone-flip alert: if leadership changed hands in any zone today, lead with it
+    const flips=ZONES.filter(z=>leaderOf(game.shares,z).id!==leaderOf(r.shares,z).id).map(z=>`${z}: ${leaderOf(r.shares,z).name} takes the lead`);
+    if(game.day===1) track("day1"); if(game.day===7) track("day7"); if(r.finished) track("finished",{points:result?.points});
+    setBreaking(r.finished?`Election result: ${cand.name} finishes ${result.finish} with ${result.share.toFixed(1)}%.`
+      :flips.length?`Zone flip — ${flips.join(" • ")}.`:`Day ${game.day} report from ${travelZone}: ${notes[0]}`);
     setMsg(r.finished?"Election day is complete. Share your score card and campaign on X.":"Day "+game.day+" complete. Your next main move unlocks tomorrow. Live X campaign is open all day.");
     if(savedHandle){
       setBusy("move");
@@ -346,6 +363,12 @@ export default function Home(){
           <div style={{marginTop:22}}><CampaignMap shares={game.shares} playerId={game.candidateId} travelZone={travelZone} onZone={z=>{setTravelZone(z);setTab("play");}} colourblind={settings.colourblind}/></div>
         </section>}
 
+        {installEvt&&!installDismissed&&<div className="banner" style={{display:"flex",alignItems:"center",gap:14,flexWrap:"wrap"}}>
+          <span className="grow"><strong>Install Mandate Arena</strong> — add it to your home screen so your daily move is one tap away.</span>
+          <button className="btn" onClick={async()=>{try{installEvt.prompt();const r=await installEvt.userChoice;if(r.outcome==="accepted")track("installed");}catch{} setInstallEvt(null);}}>Install</button>
+          <button className="btn secondary" onClick={()=>setInstallDismissed(true)}>Not now</button>
+        </div>}
+
         <section className="studio">
           <p className="small" style={{fontWeight:900,letterSpacing:2,color:"#f2c94c",marginTop:0}}>LIVE ELECTION STUDIO</p>
           <h2>Zones reporting in</h2>
@@ -391,7 +414,7 @@ export default function Home(){
               <p>Live X campaign engagement is counted from public post data. Every engagement counts with no cap, so a popular account can gain an edge. By playing you accept that rule.</p>
             </div>
           </details>
-          <label className="check"><input type="checkbox" checked={terms} onChange={e=>setTerms(e.target.checked)}/>
+          <label className="check"><input type="checkbox" checked={terms} onChange={e=>{setTerms(e.target.checked);if(e.target.checked)track("terms");}}/>
             <span>I agree to the Terms and Conditions and I understand Mandate Arena is only a game for entertainment, nothing more.</span></label>
           <label htmlFor="handle">Your X handle, not verified yet</label>
           <input id="handle" type="text" value={handle} onChange={e=>setHandle(e.target.value)} placeholder="yourhandle" autoComplete="off"/>
@@ -507,7 +530,9 @@ export default function Home(){
                 <p>Points breakdown: vote share {game.result.votePoints} + finish bonus {game.result.finishBonus} + trust {Math.round(game.trust)} + zones {game.result.zonesWon*25} + streak bonus {game.result.sBonus} = <strong><Num value={game.result.points}/> $MDT points</strong>. Live X points are separate: {xTotal}. Total with X: {game.result.points+xTotal}.</p>
                 <p className="muted">$MDT points are game points only, with no money value. Only a game, nothing more.</p>
                 <div className="share-row">
-                  <a className="btn" target="_blank" rel="noreferrer" href={"https://x.com/intent/post?text="+encodeURIComponent(shareText())}>Share score on X</a>
+                  <a className="btn" target="_blank" rel="noreferrer" onClick={()=>track("shared",{kind:"score"})} href={"https://x.com/intent/post?text="+encodeURIComponent(shareText())}>Share score on X</a>
+                  <a className="btn secondary" target="_blank" rel="noreferrer" onClick={()=>track("shared",{kind:"score"})} href={"https://wa.me/?text="+encodeURIComponent(shareText())}>WhatsApp</a>
+                  <a className="btn secondary" target="_blank" rel="noreferrer" onClick={()=>track("shared",{kind:"score"})} href={"https://t.me/share/url?url="+encodeURIComponent(shareLink())+"&text="+encodeURIComponent(shareText())}>Telegram</a>
                   <button className="btn secondary" onClick={downloadCard}>Save score card image</button>
                   <button className="btn secondary" onClick={()=>{navigator.clipboard?.writeText(shareText());setMsg("Score text copied.");}}>Copy score text</button>
                   <button className="btn dark" onClick={()=>{setGame(null);setDemoOffset(0);}}>Play a new 14 days</button>
@@ -524,6 +549,10 @@ export default function Home(){
               <div className="grow"><strong>{c.name}</strong> <span className="badge" style={{background:c.color}}>{c.party}</span> {c.id===game.candidateId&&<span className="badge green">You</span>}
               <div className="bar"><i style={{width:Math.min(100,nat[c.id]*2.4)+"%",background:c.color}}/></div></div>
               <strong>{nat[c.id].toFixed(1)}%</strong></div>)}
+            {!game.finished&&(()=>{const p=projectResult(game);return <div className="lower-third" style={{marginTop:18}}>
+              <b>If the election were today: {byId(game.candidateId).name} finishes {p.finish}{p.finish===1?"st":p.finish===2?"nd":p.finish===3?"rd":"th"}</b>
+              <span>{p.share.toFixed(1)}% vote • {p.zonesWon} zone{p.zonesWon===1?"":"s"} led • about {Math.round(p.points)} $MDT. Every remaining day still counts.</span>
+            </div>;})()}
           </section>
 
           <section className="section">
@@ -541,7 +570,9 @@ export default function Home(){
             <p className="muted">Copy post template:</p>
             <p><code>{shareText()}</code></p>
             <p className="share-row">
-              <a className="btn secondary" target="_blank" rel="noreferrer" href={"https://x.com/intent/post?text="+encodeURIComponent(shareText())}>Post on X</a>
+              <a className="btn secondary" target="_blank" rel="noreferrer" onClick={()=>track("shared",{kind:"campaign"})} href={"https://x.com/intent/post?text="+encodeURIComponent(shareText())}>Post on X</a>
+              <a className="btn secondary" target="_blank" rel="noreferrer" onClick={()=>track("shared",{kind:"campaign"})} href={"https://wa.me/?text="+encodeURIComponent(shareText())}>WhatsApp</a>
+              <a className="btn secondary" target="_blank" rel="noreferrer" onClick={()=>track("shared",{kind:"campaign"})} href={"https://t.me/share/url?url="+encodeURIComponent(joinLink())+"&text="+encodeURIComponent(shareText())}>Telegram</a>
               <button className="btn secondary" onClick={()=>{navigator.clipboard?.writeText(shareText());setMsg("Campaign post copied.");}}>Copy post</button>
             </p>
             <label htmlFor="xUrl">Paste your campaign post link</label>
@@ -563,8 +594,9 @@ export default function Home(){
           <h2>Leaderboard</h2>
           <p className="muted">Ranked by total $MDT points. Daily board is today, Weekly is the last 7 day slice, All Time is every campaign. Daily Challenge scores are game only. Only verified handles take prize ranks. Unverified players are flagged and excluded from prizes.</p>
           <div className="tabs">
-            {[["daily","Daily"],["weekly","Weekly"],["alltime","All Time"]].map(([id,label])=><button key={id} className={boardScope===id?"active":""} onClick={()=>loadBoard(id)}>{label}</button>)}
+            {[["daily","Daily"],["weekly","Weekly"],["season","Season"],["alltime","All Time"]].map(([id,label])=><button key={id} className={boardScope===id?"active":""} onClick={()=>loadBoard(id)}>{label}</button>)}
           </div>
+          {season&&<p className="muted small">Season {season.n} runs {season.start} to {season.end}{season.daysLeft>0?` — ${season.daysLeft} day${season.daysLeft===1?"":"s"} left`:" — final day"}. Season scores count games that finished inside the window.</p>}
           {you&&<div className="lower-third"><b>Your standing: #{you.rank} of {boardCount}</b>
             <span>{you.total} total points • Game {you.game} + X {you.x}{you.refs?` + Refs ${you.refs}`:""}{you.prizeRank?` • Prize rank ${you.prizeRank}`:" • No prize rank"}{you.prizeRank===1?" • You hold the top prize spot":you.gapToNextPrizeRank>0?` • ${you.gapToNextPrizeRank} pts behind prize rank ${you.prizeRank-1}`:""}</span></div>}
           {savedHandle&&!you&&<p className="muted">@{savedHandle} is not on this board yet. Finish a campaign or post on X with your campaign code to appear here.</p>}

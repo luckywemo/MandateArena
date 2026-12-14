@@ -1,4 +1,4 @@
-import {supabaseReady,sb,json,verifiedSession} from "@/lib/server";
+import {supabaseReady,sb,json,verifiedSession,rateLimit,clientIp} from "@/lib/server";
 import {weekKey,todayKey,normaliseHandle,validHandle,SEASON_DAYS} from "@/lib/game";
 import {byId,replayGame} from "@/lib/engine";
 export const dynamic="force-dynamic";
@@ -6,6 +6,7 @@ export async function POST(req){
   const b=await req.json().catch(()=>({}));
   const handle=normaliseHandle(b.handle);
   if(!validHandle(handle)) return json({error:"Enter a valid X handle."},400);
+  if(!rateLimit("sc:"+handle+":"+clientIp(req),30)) return json({error:"Too many requests. Try again shortly."},429);
   if(!supabaseReady()) return json({demo:true,saved:"local"});
   const seed=b.seed?String(b.seed):"";
   try{

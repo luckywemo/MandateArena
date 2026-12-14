@@ -1,10 +1,11 @@
-import {supabaseReady,sb,json,parsePostUrl,fetchXPost,makeToken} from "@/lib/server";
+import {supabaseReady,sb,json,parsePostUrl,fetchXPost,makeToken,rateLimit,clientIp} from "@/lib/server";
 import {normaliseHandle,validHandle,makeCode} from "@/lib/game";
 export const dynamic="force-dynamic";
 export async function POST(req){
   const b=await req.json().catch(()=>({}));
   const handle=normaliseHandle(b.handle);
   if(!validHandle(handle)) return json({error:"Enter a valid X handle."},400);
+  if(!rateLimit("vf:"+clientIp(req),20)) return json({error:"Too many requests. Try again shortly."},429);
   if(b.action==="request"){
     const code=makeCode("VERIFY");
     if(supabaseReady()){
@@ -25,10 +26,11 @@ export async function POST(req){
     const parsed=parsePostUrl(b.postUrl);
     if(!parsed) return json({error:"Paste a valid X post link."},400);
     if(parsed.handle!==handle) return json({error:"That post is not from @"+handle+"."},400);
-    let expected=b.code; let already=false;
+    let expected=b.code; let already=false; let vrow=null;
     if(supabaseReady()){
       const rows=await sb(`verifications?x_handle=eq.${handle}&select=*`);
       if(!rows||!rows[0]) return json({error:"Request a verification code first."},400);
+      vrow=rows[0];
       already=Boolean(rows[0].verified);
       if(already&&!rows[0].code) return json({error:"Request a code first to link this device."},400);
       expected=rows[0].code||b.code;
@@ -39,7 +41,9 @@ export async function POST(req){
     if(!post.text.includes(expected)) return json({error:"That post does not contain your verification code "+expected+"."},400);
     if(!/#MandateArena/i.test(post.text)) return json({error:"That post must include #MandateArena."},400);
     if(supabaseReady()){
-      const token=makeToken();
+      // Re-issue the existing token when present so a second device can link
+      // without invalidating the first — the post-a-code step is the auth boundary.
+      const token=vrow.session_token||makeToken();
       await sb(`verifications?x_handle=eq.${handle}`,{method:"PATCH",body:JSON.stringify({verified:true,verified_at:new Date().toISOString(),session_token:token,code:null,updated_at:new Date().toISOString()})});
       if(!already){
         const ref=normaliseHandle(b.ref);

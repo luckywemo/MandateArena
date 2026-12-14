@@ -6,7 +6,8 @@ export const size={width:1200,height:630};
 export const contentType="image/png";
 
 export default async function Image({params}){
-  const h=String(params.handle||"").toLowerCase();
+  const {handle}=await params;
+  const h=String(handle||"").toLowerCase();
   let s=null;
   if(supabaseReady()){
     try{const rows=await sb(`scores?x_handle=eq.${h}&select=*&order=game_points.desc&limit=1`);s=rows&&rows[0]?rows[0]:null;}catch(e){}

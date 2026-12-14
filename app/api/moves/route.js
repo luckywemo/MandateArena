@@ -1,10 +1,11 @@
-import {supabaseReady,sb,json,tokenOk} from "@/lib/server";
+import {supabaseReady,sb,json,tokenOk,rateLimit,clientIp} from "@/lib/server";
 import {normaliseHandle,validHandle,ZONES,MOVES,SEASON_DAYS,todayKey} from "@/lib/game";
 export const dynamic="force-dynamic";
 export async function POST(req){
   const b=await req.json().catch(()=>({}));
   const handle=normaliseHandle(b.handle);
   if(!validHandle(handle)) return json({error:"Enter a valid X handle."},400);
+  if(!rateLimit("mv:"+handle+":"+clientIp(req),60)) return json({error:"Too many requests. Try again shortly."},429);
   if(!supabaseReady()) return json({demo:true,ok:true});
   const seed=String(b.seed||"");
   if(!seed||seed.length>100) return json({error:"Invalid campaign."},400);

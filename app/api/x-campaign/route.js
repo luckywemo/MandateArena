@@ -1,10 +1,11 @@
-import {supabaseReady,sb,json,parsePostUrl,fetchXPost,verifiedSession} from "@/lib/server";
+import {supabaseReady,sb,json,parsePostUrl,fetchXPost,verifiedSession,rateLimit,clientIp} from "@/lib/server";
 import {normaliseHandle,validHandle,makeCode,weekKey,todayKey} from "@/lib/game";
 export const dynamic="force-dynamic";
 export async function POST(req){
   const b=await req.json().catch(()=>({}));
   const handle=normaliseHandle(b.handle);
   if(!validHandle(handle)) return json({error:"Enter a valid X handle."},400);
+  if(!rateLimit("xc:"+handle+":"+clientIp(req),40)) return json({error:"Too many requests. Try again shortly."},429);
   if(supabaseReady()&&!await verifiedSession(handle,b.token)) return json({error:"Verify your X handle on this device first. Campaign codes are only for verified handles."},403);
   if(b.action==="register"){
     if(!supabaseReady()) return json({demo:true,code:b.existingCode||makeCode("MA")});

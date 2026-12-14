@@ -122,3 +122,14 @@ alter table public.moves enable row level security;
 -- Session tokens bind verified handles to a device. Issued at confirm time;
 -- write routes require it so a verified handle cannot be claimed by strangers.
 alter table public.verifications add column if not exists session_token text;
+
+-- Funnel analytics: lightweight event log for conversion tracking.
+create table if not exists public.events (
+  id bigint generated always as identity primary key,
+  event text not null,
+  x_handle text not null default '',
+  meta jsonb not null default '{}',
+  created_at timestamptz not null default now()
+);
+create index if not exists events_event_idx on public.events(event, created_at);
+alter table public.events enable row level security;
