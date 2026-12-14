@@ -1,5 +1,5 @@
 import {supabaseReady,sb,json} from "@/lib/server";
-import {weekKey,todayKey,REF_BONUS} from "@/lib/game";
+import {weekKey,todayKey,REF_BONUS,normaliseHandle} from "@/lib/game";
 export const dynamic="force-dynamic";
 export async function GET(req){
   if(!supabaseReady()) return json({demo:true,rows:[]});
@@ -19,8 +19,16 @@ export async function GET(req){
     for(const s of scores){ const xpts=scope==="daily"?0:(xmap[s.x_handle]||0); const total=s.game_points+xpts+refPts(s.x_handle); if(!best[s.x_handle]||total>best[s.x_handle].total) best[s.x_handle]={handle:s.x_handle,candidate:s.candidate,game:s.game_points,x:xpts,refs:refc[s.x_handle]||0,total,verified:Boolean(vmap[s.x_handle]),holder:s.is_holder}; }
     // Include X-only and referral-only campaigners on weekly/alltime
     if(scope!=="daily"){ for(const h of new Set([...Object.keys(xmap),...Object.keys(refc)])){ if(!best[h]) best[h]={handle:h,candidate:"",game:0,x:xmap[h]||0,refs:refc[h]||0,total:(xmap[h]||0)+refPts(h),verified:Boolean(vmap[h]),holder:false}; } }
-    const rows=Object.values(best).sort((a,b)=>b.total-a.total).slice(0,50);
-    let prize=0; rows.forEach(r=>{r.prizeRank=r.verified?++prize:null;});
-    return json({demo:false,rows});
+    const all=Object.values(best).sort((a,b)=>b.total-a.total);
+    let prize=0; all.forEach(r=>{r.prizeRank=r.verified?++prize:null;});
+    const me=normaliseHandle(new URL(req.url).searchParams.get("handle"));
+    const idx=me?all.findIndex(r=>r.handle===me):-1;
+    let you=null;
+    if(idx>=0){
+      you={...all[idx],rank:idx+1};
+      const ahead=you.prizeRank>1?all.find(r=>r.prizeRank===you.prizeRank-1):null;
+      you.gapToNextPrizeRank=ahead?Math.max(0,ahead.total-you.total):0;
+    }
+    return json({demo:false,rows:all.slice(0,50),you,count:all.length});
   }catch(e){return json({error:e.message,rows:[]},500);}
 }

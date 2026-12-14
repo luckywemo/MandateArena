@@ -83,6 +83,8 @@ export default function Home(){
   const [err,setErr]=useState("");
   const [boardScope,setBoardScope]=useState("daily");
   const [board,setBoard]=useState([]);
+  const [you,setYou]=useState(null);
+  const [boardCount,setBoardCount]=useState(0);
   const [settings,setSettings]=useState({reduceMotion:false,largeText:false,colourblind:false});
   const [demoOffset,setDemoOffset]=useState(0);
   const loaded=useRef(false);
@@ -137,8 +139,8 @@ export default function Home(){
 
   async function loadBoard(scope=boardScope){
     setBoardScope(scope);
-    let rows=[];
-    try{ const j=await api("/api/leaderboard?scope="+scope); rows=j.rows||[]; }catch(e){ setErr(e.message); }
+    let rows=[]; let me=null; let count=0;
+    try{ const j=await api("/api/leaderboard?scope="+scope+"&handle="+encodeURIComponent(savedHandle||"")); rows=j.rows||[]; me=j.you||null; count=j.count||rows.length; }catch(e){ setErr(e.message); }
     if(demo||rows.length===0){
       const local=JSON.parse(localStorage.getItem("arena-local-scores")||"[]");
       const today=todayKey();
@@ -149,8 +151,10 @@ export default function Home(){
       if(scope!=="daily"&&savedHandle&&xTotal>0&&!best[savedHandle]) best[savedHandle]={handle:savedHandle,candidate:byId(candidateId)?.name||"",game:0,x:xTotal,total:xTotal,verified,holder,streak:game?.streak||0};
       rows=Object.values(best).sort((a,b)=>b.total-a.total);
       let prize=0; rows.forEach(r=>{r.prizeRank=r.verified?++prize:null;});
+      const yi=savedHandle?rows.findIndex(r=>r.handle===savedHandle):-1;
+      me=yi>=0?{...rows[yi],rank:yi+1,gapToNextPrizeRank:0}:null; count=rows.length;
     }
-    setBoard(rows);
+    setBoard(rows); setYou(me); setBoardCount(count);
   }
   useEffect(()=>{ if(tab==="leaderboard"||tab==="home") loadBoard(tab==="home"?"daily":boardScope); },[tab]);
 
@@ -244,8 +248,11 @@ export default function Home(){
   }
   const joinLink=()=>SITE_URL+"/?ref="+encodeURIComponent(savedHandle||"friend");
   function shareText(){
-    if(game?.result) return `I just finished my 14 day campaign in Mandate Arena @mandate2027 as ${byId(game.candidateId).name} — finished ${game.result.finish} with ${game.result.share.toFixed(1)}% of the vote and ${game.result.points} $MDT points. Think you can beat me? Play free: ${joinLink()} #MandateArena`;
-    return `I am campaigning daily in Mandate Arena @mandate2027 as ${byId(candidateId).name} — the 14 day Nigerian election game. One move a day, every X engagement counts. ${xCode?"My code is "+xCode+". ":""}Join me: ${joinLink()} #MandateArena`;
+    if(game?.result){
+      if(game.result.finish===1) return `I just won the presidency in Mandate Arena @mandate2027. 14 days, ${game.result.share.toFixed(1)}% of the vote, ${game.result.points} $MDT. Nigeria's hardest campaign trail, beaten. Your turn: ${joinLink()} #MandateArena`;
+      return `14 days on the campaign trail in Mandate Arena @mandate2027 — finished ${game.result.finish} as ${byId(game.candidateId).name} with ${game.result.share.toFixed(1)}% of the vote and ${game.result.points} $MDT. Harder than it looks. Prove me wrong: ${joinLink()} #MandateArena`;
+    }
+    return `I'm campaigning for president in Mandate Arena @mandate2027 — 14 days, one move a day, and every like, repost and reply on this post counts as a real vote. Back me: ${xCode?xCode+" ":""}${joinLink()} #MandateArena`;
   }
   function downloadCard(){
     const c=document.createElement("canvas");c.width=1080;c.height=1080;const x=c.getContext("2d");
@@ -356,8 +363,8 @@ export default function Home(){
             <h3>Verify you own @{savedHandle}</h3>
             <p className="muted">Get a one time code, post it from your X account with #MandateArena, then paste the post link here. Only verified handles count for prizes.</p>
             {!verifyCode?<button className="btn secondary" onClick={requestVerify}>Get my verification code</button>:
-            <div><p>Post this exactly:</p><p><code>{verifyCode} #MandateArena @mandate2027 {SITE_URL}</code></p>
-            <p className="share-row"><a className="btn secondary" target="_blank" rel="noreferrer" href={"https://x.com/intent/post?text="+encodeURIComponent(verifyCode+" #MandateArena @mandate2027 "+SITE_URL)}>Post code on X</a></p>
+            <div><p>Post this exactly:</p><p><code>Claiming my campaign HQ in Mandate Arena. {verifyCode} #MandateArena @mandate2027 {joinLink()}</code></p>
+            <p className="share-row"><a className="btn secondary" target="_blank" rel="noreferrer" href={"https://x.com/intent/post?text="+encodeURIComponent("Claiming my campaign HQ in Mandate Arena. "+verifyCode+" #MandateArena @mandate2027 "+joinLink())}>Post code on X</a></p>
             <label htmlFor="verifyUrl">Paste your verification post link</label>
             <input id="verifyUrl" type="url" value={verifyUrl} onChange={e=>setVerifyUrl(e.target.value)} placeholder="https://x.com/yourhandle/status/..."/>
             <p><button className="btn" onClick={confirmVerify}>Verify my handle</button></p></div>}
@@ -516,6 +523,9 @@ export default function Home(){
           <div className="tabs">
             {[["daily","Daily"],["weekly","Weekly"],["alltime","All Time"]].map(([id,label])=><button key={id} className={boardScope===id?"active":""} onClick={()=>loadBoard(id)}>{label}</button>)}
           </div>
+          {you&&<div className="lower-third"><b>Your standing: #{you.rank} of {boardCount}</b>
+            <span>{you.total} total points • Game {you.game} + X {you.x}{you.refs?` + Refs ${you.refs}`:""}{you.prizeRank?` • Prize rank ${you.prizeRank}`:" • No prize rank"}{you.prizeRank===1?" • You hold the top prize spot":you.gapToNextPrizeRank>0?` • ${you.gapToNextPrizeRank} pts behind prize rank ${you.prizeRank-1}`:""}</span></div>}
+          {savedHandle&&!you&&<p className="muted">@{savedHandle} is not on this board yet. Finish a campaign or post on X with your campaign code to appear here.</p>}
           {board.length>0&&board.find(r=>r.prizeRank===1)&&<div className="lower-third"><b>{boardScope==="daily"?"Daily winner so far":boardScope==="weekly"?"Weekly leader":"All time leader"}: @{board.find(r=>r.prizeRank===1).handle}</b>
             <span>{board.find(r=>r.prizeRank===1).total} total points. Prize rank 1, verified.</span></div>}
           {board.length===0?<p className="muted">No scores on this board yet. Finish a campaign or campaign live on X to appear here.</p>:
@@ -533,7 +543,7 @@ export default function Home(){
           <img src="/mandate-logo.jpg" alt="The Mandate ballot box logo" style={{width:180,borderRadius:14,border:"1px solid #e3ddcf"}}/>
           <h2 style={{marginTop:16}}>{savedHandle?"@"+savedHandle:"No handle saved yet"}</h2>
           <p>{verified?<span className="badge green">Verified X handle</span>:<span className="badge red">Not verified yet</span>} {holder&&<span className="badge gold">Holder, self declared</span>}</p>
-          <p className="muted">Candidate: {byId(game?.candidateId||candidateId).name} • Streak: {game?.streak||0} days • X engagements: {xTotal}{xCode?<> • Campaign code <code>{xCode}</code></>:""}</p>
+          <p className="muted">Candidate: {byId(game?.candidateId||candidateId).name} • Streak: {game?.streak||0} days • X engagements: {xTotal}{xCode?<> • Campaign code <code>{xCode}</code></>:""}{you?<> • Leaderboard #{you.rank} ({you.total} pts)</>:""}</p>
           <p className="muted">Invite friends and earn {REF_BONUS} $MDT per verified referral: <code>{joinLink()}</code></p>
           <p className="share-row" style={{justifyContent:"center"}}>
             <button className="btn secondary" onClick={()=>{navigator.clipboard?.writeText(joinLink());setMsg("Invite link copied.");}}>Copy invite link</button>
