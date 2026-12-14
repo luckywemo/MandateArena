@@ -118,3 +118,7 @@ create table if not exists public.moves (
 );
 create index if not exists moves_handle_seed_idx on public.moves(x_handle, seed, day);
 alter table public.moves enable row level security;
+
+-- Session tokens bind verified handles to a device. Issued at confirm time;
+-- write routes require it so a verified handle cannot be claimed by strangers.
+alter table public.verifications add column if not exists session_token text;

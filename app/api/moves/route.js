@@ -1,4 +1,4 @@
-import {supabaseReady,sb,json} from "@/lib/server";
+import {supabaseReady,sb,json,tokenOk} from "@/lib/server";
 import {normaliseHandle,validHandle,ZONES,MOVES,SEASON_DAYS,todayKey} from "@/lib/game";
 export const dynamic="force-dynamic";
 export async function POST(req){
@@ -15,7 +15,9 @@ export async function POST(req){
   if(!ZONES.includes(b.travelZone)) return json({error:"Invalid zone."},400);
   const candId=String(b.candidateId||"");
   const mode=String(b.mode||"season");
+  if(mode==="daily"&&!seed.startsWith("daily-")) return json({error:"Invalid daily challenge seed."},400);
   try{
+    if(!await tokenOk(handle,b.token)) return json({error:"This device is not linked to that handle."},403);
     const prev=await sb(`moves?x_handle=eq.${handle}&seed=eq.${encodeURIComponent(seed)}&select=*&order=day.desc&limit=1`);
     const expectedDay=prev&&prev[0]?prev[0].day+1:1;
     if(day!==expectedDay) return json({error:"Expected day "+expectedDay+"."},409);

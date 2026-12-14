@@ -1,17 +1,11 @@
-import {supabaseReady,sb,json,parsePostUrl,fetchXPost} from "@/lib/server";
+import {supabaseReady,sb,json,parsePostUrl,fetchXPost,verifiedSession} from "@/lib/server";
 import {normaliseHandle,validHandle,makeCode,weekKey,todayKey} from "@/lib/game";
 export const dynamic="force-dynamic";
-async function isVerified(handle){
-  if(!supabaseReady()) return null;
-  const rows=await sb(`verifications?x_handle=eq.${handle}&select=verified`);
-  return Boolean(rows&&rows[0]&&rows[0].verified);
-}
 export async function POST(req){
   const b=await req.json().catch(()=>({}));
   const handle=normaliseHandle(b.handle);
   if(!validHandle(handle)) return json({error:"Enter a valid X handle."},400);
-  const verified=await isVerified(handle);
-  if(supabaseReady()&&!verified) return json({error:"Verify your X handle first. Campaign codes are only for verified handles."},403);
+  if(supabaseReady()&&!await verifiedSession(handle,b.token)) return json({error:"Verify your X handle on this device first. Campaign codes are only for verified handles."},403);
   if(b.action==="register"){
     if(!supabaseReady()) return json({demo:true,code:b.existingCode||makeCode("MA")});
     const rows=await sb(`x_campaigns?x_handle=eq.${handle}&select=*`);
@@ -37,7 +31,12 @@ export async function POST(req){
     if(!/#MandateArena/i.test(post.text)) return json({error:"Your post must include #MandateArena."},400);
     const engagements=post.likes+post.replies+post.reposts+post.quotes;
     if(supabaseReady()){
-      await sb("x_posts?on_conflict=post_id",{method:"POST",prefer:"resolution=merge-duplicates,return=representation",body:JSON.stringify({x_handle:handle,post_id:parsed.id,post_url:b.postUrl,likes:post.likes,replies:post.replies,reposts:post.reposts,quotes:post.quotes,engagements,week_key:weekKey(),day_key:todayKey(),updated_at:new Date().toISOString()})});
+      const existing=await sb(`x_posts?post_id=eq.${parsed.id}&select=id`);
+      if(existing&&existing[0]){
+        await sb(`x_posts?id=eq.${existing[0].id}`,{method:"PATCH",body:JSON.stringify({likes:post.likes,replies:post.replies,reposts:post.reposts,quotes:post.quotes,engagements,updated_at:new Date().toISOString()})});
+      }else{
+        await sb("x_posts",{method:"POST",body:JSON.stringify({x_handle:handle,post_id:parsed.id,post_url:b.postUrl,likes:post.likes,replies:post.replies,reposts:post.reposts,quotes:post.quotes,engagements,week_key:weekKey(),day_key:todayKey(),updated_at:new Date().toISOString()})});
+      }
     }
     return json({demo:!supabaseReady(),post:{...post,engagements,url:b.postUrl,postId:parsed.id}});
   }

@@ -1,4 +1,4 @@
-import {supabaseReady,sb,json} from "@/lib/server";
+import {supabaseReady,sb,json,verifiedSession} from "@/lib/server";
 import {weekKey,todayKey,normaliseHandle,validHandle,SEASON_DAYS} from "@/lib/game";
 import {byId,replayGame} from "@/lib/engine";
 export const dynamic="force-dynamic";
@@ -9,23 +9,28 @@ export async function POST(req){
   if(!supabaseReady()) return json({demo:true,saved:"local"});
   const seed=b.seed?String(b.seed):"";
   try{
-    const ver=await sb(`verifications?x_handle=eq.${handle}&select=verified`);
-    if(!ver||!ver[0]||!ver[0].verified) return json({error:"Verify your X handle before your score can be saved."},403);
+    if(!await verifiedSession(handle,b.token)) return json({error:"Verify your X handle on this device before your score can be saved."},403);
     const moves=await sb(`moves?x_handle=eq.${handle}&seed=eq.${encodeURIComponent(seed)}&select=*&order=day.asc`);
     if(!moves||moves.length!==SEASON_DAYS) return json({error:"This campaign has no server-recorded days. Play through all "+SEASON_DAYS+" days first."},400);
     const first=moves[0];
+    if(first.mode==="daily"&&seed!=="daily-"+first.move_date) return json({error:"Daily challenge seed does not match its start date."},400);
+    if(first.mode==="h2h"&&first.challenge_code&&seed!==first.challenge_code) return json({error:"Head to head seed does not match the challenge code."},400);
     for(let i=0;i<moves.length;i++) if(moves[i].day!==i+1) return json({error:"Campaign days are not sequential."},400);
     if(moves.some(m=>m.candidate_id!==first.candidate_id||m.mode!==first.mode||Boolean(m.is_holder)!==Boolean(first.is_holder)))
       return json({error:"Inconsistent campaign data."},400);
     const rep=replayGame({seed,candidateId:first.candidate_id,holder:Boolean(first.is_holder),moves});
     if(rep.error||!rep.state.finished||!rep.state.result) return json({error:"Campaign replay failed validation."},400);
     const r=rep.state.result;
-    const row={x_handle:handle,candidate:byId(first.candidate_id).name,mode:first.mode,vote_share:r.share,finish_position:r.finish,trust:Math.round(rep.state.trust),zones_won:r.zonesWon,game_points:r.points,is_holder:Boolean(first.is_holder),week_key:weekKey(),day_key:todayKey(),seed,streak:rep.state.streak,streak_bonus:r.sBonus};
+    const lastDate=moves[moves.length-1].move_date;
+    const row={x_handle:handle,candidate:byId(first.candidate_id).name,mode:first.mode,vote_share:r.share,finish_position:r.finish,trust:Math.round(rep.state.trust),zones_won:r.zonesWon,game_points:r.points,is_holder:Boolean(first.is_holder),week_key:weekKey(lastDate),day_key:lastDate,seed,streak:rep.state.streak,streak_bonus:r.sBonus};
     await sb("scores",{method:"POST",body:JSON.stringify(row)});
     const challengeCode=first.challenge_code||b.challengeCode;
     if(challengeCode){
       const ch=await sb(`challenges?code=eq.${encodeURIComponent(challengeCode)}&select=*`);
-      if(ch&&ch[0]){const c=ch[0];const patch=c.challenger===handle?{challenger_points:row.game_points}:(!c.opponent||c.opponent===handle?{opponent:handle,opponent_points:row.game_points}:null);if(patch)await sb(`challenges?code=eq.${encodeURIComponent(challengeCode)}`,{method:"PATCH",body:JSON.stringify(patch)});}
+      if(ch&&ch[0]){const c=ch[0];
+        const patch=c.challenger===handle?(row.game_points>(c.challenger_points??-1)?{challenger_points:row.game_points}:null)
+          :(!c.opponent||c.opponent===handle)&&row.game_points>(c.opponent_points??-1)?{opponent:handle,opponent_points:row.game_points}:null;
+        if(patch)await sb(`challenges?code=eq.${encodeURIComponent(challengeCode)}`,{method:"PATCH",body:JSON.stringify(patch)});}
     }
     return json({demo:false,saved:"supabase"});
   }catch(e){return json({error:e.message},500);}
