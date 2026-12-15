@@ -1,10 +1,45 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ZONES, CANDIDATES, MOVES, PROMISES, DEBATES, seeded, fmtMoney, normaliseHandle, validHandle, todayKey, dayDiff, SITE_URL, REF_BONUS, seasonInfo } from "@/lib/game";
+import { ZONES, CANDIDATES, MOVES, PROMISES, DEBATES, seeded, fmtMoney, normaliseHandle, validHandle, todayKey, dayDiff, SITE_URL, REF_BONUS, seasonInfo, SEASON_DAYS } from "@/lib/game";
 import { byId, initShares, national, leaderOf, applyMove, applyMissedDays, projectResult } from "@/lib/engine";
 
 const initials = (name) => name.split(" ").map(w => w[0]).slice(0,2).join("");
 function lagosDate(offset=0){ const d=new Date(todayKey()+"T12:00:00"); d.setDate(d.getDate()+offset); return d.toLocaleDateString("en-CA"); }
+function ord(n){ return n+(n===1?"st":n===2?"nd":n===3?"rd":"th"); }
+// Election-night headlines from the state diff between two days.
+function headlines(prev,next){
+  const cand=byId(prev.candidateId);
+  const natP=national(prev.shares),natN=national(next.shares);
+  const rank=a=>{const s=[...CANDIDATES].sort((x,y)=>a[y.id]-a[x.id]);return s.findIndex(c=>c.id===cand.id)+1;};
+  const leader=a=>[...CANDIDATES].sort((x,y)=>a[y.id]-a[x.id])[0];
+  const lp=leader(natP),ln=leader(natN);
+  const h=[];
+  if(ln.id!==lp.id) h.push(ln.id===cand.id?`${cand.name} seizes the national lead`:`${ln.name} overtakes ${lp.name} for the national lead`);
+  const flips=ZONES.filter(z=>leaderOf(prev.shares,z).id!==leaderOf(next.shares,z).id).map(z=>`${z}: ${leaderOf(next.shares,z).name} leads`);
+  if(flips.length) h.push("Zone flip — "+flips.join(" · "));
+  for(const c of CANDIDATES){
+    const n=ZONES.filter(z=>leaderOf(next.shares,z).id===c.id).length;
+    const p=ZONES.filter(z=>leaderOf(prev.shares,z).id===c.id).length;
+    if(n>=4&&p<4) h.push(`${c.name} now leads ${n} of ${ZONES.length} zones`);
+  }
+  const rp=rank(natP),rn=rank(natN);
+  if(rn<rp) h.push(`${cand.name} climbs to ${ord(rn)} nationally`);
+  else if(rn>rp) h.push(`${cand.name} slips to ${ord(rn)} nationally`);
+  if(next.streak===3||next.streak===7||next.streak===SEASON_DAYS) h.push(`${next.streak} straight campaign days — momentum building`);
+  return h;
+}
+// Meta badges for a finished run — mirrors the server-side set in /api/scores.
+function badgesFor(g,result){
+  const b=[];
+  if(result.finish===1) b.push("President-elect");
+  if(result.finish===1&&g.candidateId==="sowore") b.push("Giant slayer");
+  if(result.zonesWon===ZONES.length) b.push("Zone sweep");
+  if(g.streak>=SEASON_DAYS) b.push("Iron campaigner");
+  if(result.finish===1&&g.missedAppliedFor) b.push("Comeback kid");
+  if(result.finish===1&&!g.log.some(e=>e.text.includes("Attack ad"))) b.push("Clean campaigner");
+  if(result.finish===1&&g.trust>=90) b.push("Trusted leader");
+  return b;
+}
 async function api(path, body){
   const r = await fetch(path, body ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)} : undefined);
   const j = await r.json().catch(()=>({}));
@@ -114,6 +149,7 @@ export default function Home(){
   const [onboard,setOnboard]=useState(-1);
   const [justFinished,setJustFinished]=useState(false);
   const [challengeInfo,setChallengeInfo]=useState(null);
+  const [lastDelta,setLastDelta]=useState(null);
   const loaded=useRef(false);
   const prevLeaders=useRef(null);
 
@@ -243,7 +279,7 @@ export default function Home(){
     const g={mode,seed,secret:"s"+Math.random().toString(36).slice(2,12)+Date.now().toString(36),challengeCode:challenge?.code||"",candidateId,day:1,funds:holder?1250:1000,energy:80,trust:holder?65:60,
       shares,endorsed:[],promises:[],streak:0,lastMoveDate:"",lastStreakDate:"",travelZone:cand.home,finished:false,result:null,fx:"",
       log:[{day:1,text:`Day 1 of 14. Your convoy starts in ${cand.home}. Travel to one zone and make one main move today.`}]};
-    setGame(g); setDemoOffset(0); setTravelZone(cand.home); setTab("play");
+    setGame(g); setDemoOffset(0); setTravelZone(cand.home); setTab("play"); setLastDelta(null);
     prevLeaders.current=null; track("game_started",{mode});
     setBreaking(`Live: ${cand.name} campaign begins. 14 days to election day.`);
   }
@@ -271,12 +307,15 @@ export default function Home(){
     if(r.error){setErr(r.error);return;}
     const {notes,streakNote,result,...rest}=r;
     const g={...game,...rest,log:[{day:game.day,text:notes.join(" ")+streakNote},...game.log]};
+    const badges=result?badgesFor(g,result):[];
+    if(result) g.badges=badges;
     setGame(g);
-    // Zone-flip alert: if leadership changed hands in any zone today, lead with it
-    const flips=ZONES.filter(z=>leaderOf(game.shares,z).id!==leaderOf(r.shares,z).id).map(z=>`${z}: ${leaderOf(r.shares,z).name} takes the lead`);
+    const natP=national(game.shares),natN=national(r.shares);
+    setLastDelta({share:natN[cand.id]-natP[cand.id],funds:r.funds-game.funds,energy:r.energy-game.energy,trust:r.trust-game.trust});
+    const hl=headlines(game,r);
     if(game.day===1) track("day1"); if(game.day===7) track("day7"); if(r.finished) track("finished",{points:result?.points});
-    setBreaking(r.finished?`Election result: ${cand.name} finishes ${result.finish} with ${result.share.toFixed(1)}%.`
-      :flips.length?`Zone flip — ${flips.join(" • ")}.`:`Day ${game.day} report from ${travelZone}: ${notes[0]}`);
+    setBreaking(r.finished?`Election result: ${cand.name} finishes ${ord(result.finish)} with ${result.share.toFixed(1)}%.`
+      :hl.length?hl.slice(0,3).join(" • "):`Day ${game.day} report from ${travelZone}: ${notes[0]}`);
     setMsg(r.finished?"Election day is complete. Share your score card and campaign on X.":"Day "+game.day+" complete. Your next main move unlocks tomorrow. Live X campaign is open all day.");
     if(savedHandle){
       setBusy("move");
@@ -284,10 +323,10 @@ export default function Home(){
       catch(e){ setErr("Could not sync this move to the server. If it keeps failing, your final score may not save."); }
       finally{ setBusy(""); }
     }
-    if(r.finished){ setJustFinished(true); if(savedHandle){ setBusy("score"); submitScore(result,r.streak,r.trust).finally(()=>setBusy("")); } else setMsg("Practice run complete. Save an X handle and start a real campaign to appear on the leaderboard."); }
+    if(r.finished){ setJustFinished(true); if(savedHandle){ setBusy("score"); submitScore(result,r.streak,r.trust,badges).finally(()=>setBusy("")); } else setMsg("Practice run complete. Save an X handle and start a real campaign to appear on the leaderboard."); }
   }
-  async function submitScore(result,streak,trust){
-    const payload={handle:savedHandle,token:sessionToken,candidate:byId(game.candidateId).name,mode:game.mode,voteShare:result.share,finish:result.finish,trust:Math.round(trust),zonesWon:result.zonesWon,points:result.points,holder,seed:game.seed,challengeCode:game.challengeCode,streak,streakBonus:result.sBonus};
+  async function submitScore(result,streak,trust,badges=[]){
+    const payload={handle:savedHandle,token:sessionToken,candidate:byId(game.candidateId).name,mode:game.mode,voteShare:result.share,finish:result.finish,trust:Math.round(trust),zonesWon:result.zonesWon,points:result.points,holder,seed:game.seed,challengeCode:game.challengeCode,streak,streakBonus:result.sBonus,badges};
     try{ await api("/api/scores",payload); }catch(e){ setErr(e.message); }
     const local=JSON.parse(localStorage.getItem("arena-local-scores")||"[]");
     local.push({...payload,dayKey:todayKey(),xTotal,xToday:xTotal,verified});
@@ -317,6 +356,12 @@ export default function Home(){
       return `14 days on the campaign trail in Mandate Arena @mandate2027 — finished ${game.result.finish} as ${byId(game.candidateId).name} with ${game.result.share.toFixed(1)}% of the vote and ${game.result.points} $MDT. Harder than it looks. Prove me wrong: ${shareLink()} #MandateArena`;
     }
     return `I'm campaigning for president in Mandate Arena @mandate2027 — 14 days, one move a day, and every like, repost and reply on this post counts as a real vote. Back me: ${xCode?xCode+" ":""}${joinLink()} #MandateArena`;
+  }
+  function nativeShare(){
+    track("shared",{kind:"native"});
+    const text=shareText();
+    if(navigator.share) navigator.share({title:"Mandate Arena",text,url:game?.result?shareLink():joinLink()}).catch(()=>{});
+    else{navigator.clipboard?.writeText(text);setMsg("Campaign post copied.");}
   }
   function downloadCard(){
     const c=document.createElement("canvas");c.width=1080;c.height=1080;const x=c.getContext("2d");
@@ -493,6 +538,13 @@ export default function Home(){
                   <div className="stat"><span className="muted small">Streak</span><b>{game.streak} day{game.streak===1?"":"s"}</b></div>
                   <div className="stat"><span className="muted small">X points</span><b><Num value={xTotal}/></b></div>
                 </div>
+                {lastDelta&&<p className="day-delta">Day report:&nbsp;
+                  <b className={lastDelta.share>=0?"up":"down"}>{lastDelta.share>=0?"+":""}{lastDelta.share.toFixed(1)}%</b> national share ·&nbsp;
+                  <b className={lastDelta.funds>=0?"up":"down"}>{lastDelta.funds>=0?"+":""}{fmtMoney(lastDelta.funds)}</b> funds ·&nbsp;
+                  <b className={lastDelta.energy>=0?"up":"down"}>{lastDelta.energy>=0?"+":""}{Math.round(lastDelta.energy)}</b> energy ·&nbsp;
+                  <b className={lastDelta.trust>=0?"up":"down"}>{lastDelta.trust>=0?"+":""}{Math.round(lastDelta.trust)}</b> trust
+                </p>}
+                {game.rivalMoves&&<p className="muted small">Rivals campaigned today: {game.rivalMoves.map(m=>byId(m.id).name+" → "+m.zone).join(" · ")}</p>}
                 <p className="muted">Streak rewards: 3 days +25 points, 7 days +75, 14 days +150, added at election day. {lockedToday&&!game.finished?"Your main move for today is done. Campaign on X and come back tomorrow.":""}</p>
                 {game.promises.length>0&&<p className="banner">Promises due: {game.promises.map(p=>`${p.name}, ${fmtMoney(p.delivery)} on Day ${p.dueDay}`).join("; ")}</p>}
                 {game.challengeCode&&<p className="banner">Head to head <code>{game.challengeCode}</code>: {challengeInfo?
@@ -552,9 +604,11 @@ export default function Home(){
                 <div className="lower-third"><b>{byId(game.candidateId).name} finishes {game.result.finish} of 7</b>
                 <span>{game.result.share.toFixed(1)}% national vote • {game.result.zonesWon} zone{game.result.zonesWon===1?"":"s"} won • {game.result.points} game points</span></div>
                 <p>Points breakdown: vote share {game.result.votePoints} + finish bonus {game.result.finishBonus} + trust {Math.round(game.trust)} + zones {game.result.zonesWon*25} + streak bonus {game.result.sBonus} = <strong><Num value={game.result.points}/> $MDT points</strong>. Live X points are separate: {xTotal}. Total with X: {game.result.points+xTotal}.</p>
+                {game.badges?.length>0&&<p className="badges-row">{game.badges.map(b=><span key={b} className="badge gold">{b}</span>)}</p>}
                 <p className="muted">$MDT points are game points only, with no money value. Only a game, nothing more.</p>
                 <div className="share-row">
                   <a className="btn" target="_blank" rel="noreferrer" onClick={()=>track("shared",{kind:"score"})} href={"https://x.com/intent/post?text="+encodeURIComponent(shareText())}>Share score on X</a>
+                  <button className="btn secondary" onClick={nativeShare}>Share…</button>
                   <a className="btn secondary" target="_blank" rel="noreferrer" onClick={()=>track("shared",{kind:"score"})} href={"https://wa.me/?text="+encodeURIComponent(shareText())}>WhatsApp</a>
                   <a className="btn secondary" target="_blank" rel="noreferrer" onClick={()=>track("shared",{kind:"score"})} href={"https://t.me/share/url?url="+encodeURIComponent(shareLink())+"&text="+encodeURIComponent(shareText())}>Telegram</a>
                   <button className="btn secondary" onClick={downloadCard}>Save score card image</button>
@@ -597,6 +651,7 @@ export default function Home(){
               <a className="btn secondary" target="_blank" rel="noreferrer" onClick={()=>track("shared",{kind:"campaign"})} href={"https://x.com/intent/post?text="+encodeURIComponent(shareText())}>Post on X</a>
               <a className="btn secondary" target="_blank" rel="noreferrer" onClick={()=>track("shared",{kind:"campaign"})} href={"https://wa.me/?text="+encodeURIComponent(shareText())}>WhatsApp</a>
               <a className="btn secondary" target="_blank" rel="noreferrer" onClick={()=>track("shared",{kind:"campaign"})} href={"https://t.me/share/url?url="+encodeURIComponent(joinLink())+"&text="+encodeURIComponent(shareText())}>Telegram</a>
+              <button className="btn secondary" onClick={nativeShare}>Share…</button>
               <button className="btn secondary" onClick={()=>{navigator.clipboard?.writeText(shareText());setMsg("Campaign post copied.");}}>Copy post</button>
             </p>
             <label htmlFor="xUrl">Paste your campaign post link</label>

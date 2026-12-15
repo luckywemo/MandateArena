@@ -51,9 +51,14 @@ export default async function SharePage({params}){
         <p style={{marginTop:24,fontSize:14,letterSpacing:3,fontWeight:900,color:"#0b5a3a"}}>MANDATE ARENA</p>
         <h1 style={{margin:"8px 0",fontSize:32}}>@{h}</h1>
         {s?(
-          <p style={{color:"#444",lineHeight:1.6}}>
-            Finished <strong>{s.finish_position}{s.finish_position===1?"st":s.finish_position===2?"nd":s.finish_position===3?"rd":"th"}</strong> as {s.candidate} with <strong>{Number(s.vote_share).toFixed(1)}%</strong> of the national vote and <strong>{s.game_points} $MDT points</strong>.
-          </p>
+          <div>
+            <p style={{color:"#444",lineHeight:1.6}}>
+              Finished <strong>{s.finish_position}{s.finish_position===1?"st":s.finish_position===2?"nd":s.finish_position===3?"rd":"th"}</strong> as {s.candidate} with <strong>{Number(s.vote_share).toFixed(1)}%</strong> of the national vote and <strong>{s.game_points} $MDT points</strong>.
+            </p>
+            {Array.isArray(s.badges)&&s.badges.length>0&&<div style={{display:"flex",flexWrap:"wrap",gap:8,justifyContent:"center",marginTop:8}}>
+              {s.badges.map(b=><span key={b} style={{background:"linear-gradient(135deg,#f2c94c,#e0a800)",color:"#171b17",fontWeight:800,fontSize:12,padding:"4px 12px",borderRadius:999}}>{b}</span>)}
+            </div>}
+          </div>
         ):live&&!live.finished?(
           <div>
             <p style={{color:"#444",lineHeight:1.6}}>

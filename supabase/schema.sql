@@ -133,3 +133,7 @@ create table if not exists public.events (
 );
 create index if not exists events_event_idx on public.events(event, created_at);
 alter table public.events enable row level security;
+
+-- Meta badges on finished runs (President-elect, Zone sweep, ...). Computed
+-- server-side at score time; display-only, never trusted from the client.
+alter table public.scores add column if not exists badges jsonb not null default '[]';

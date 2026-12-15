@@ -1,5 +1,5 @@
 import {supabaseReady,sb,json,verifiedSession,rateLimit,clientIp} from "@/lib/server";
-import {weekKey,todayKey,normaliseHandle,validHandle,SEASON_DAYS} from "@/lib/game";
+import {weekKey,todayKey,normaliseHandle,validHandle,SEASON_DAYS,dayDiff,ZONES} from "@/lib/game";
 import {byId,replayGame} from "@/lib/engine";
 export const dynamic="force-dynamic";
 export async function POST(req){
@@ -23,7 +23,17 @@ export async function POST(req){
     if(rep.error||!rep.state.finished||!rep.state.result) return json({error:"Campaign replay failed validation."},400);
     const r=rep.state.result;
     const lastDate=moves[moves.length-1].move_date;
-    const row={x_handle:handle,candidate:byId(first.candidate_id).name,mode:first.mode,vote_share:r.share,finish_position:r.finish,trust:Math.round(rep.state.trust),zones_won:r.zonesWon,game_points:r.points,is_holder:Boolean(first.is_holder),week_key:weekKey(lastDate),day_key:lastDate,seed,streak:rep.state.streak,streak_bonus:r.sBonus};
+    // Badges are recomputed server-side from the replayed campaign — clients can't claim them.
+    const badges=[];
+    if(r.finish===1) badges.push("President-elect");
+    if(r.finish===1&&first.candidate_id==="sowore") badges.push("Giant slayer");
+    if(r.zonesWon===ZONES.length) badges.push("Zone sweep");
+    if(rep.state.streak>=SEASON_DAYS) badges.push("Iron campaigner");
+    const missed=moves.some((m,i)=>i>0&&dayDiff(moves[i-1].move_date,m.move_date)>1)||dayDiff(first.move_date,todayKey())>SEASON_DAYS;
+    if(r.finish===1&&missed) badges.push("Comeback kid");
+    if(r.finish===1&&!moves.some(m=>m.move_id==="attack")) badges.push("Clean campaigner");
+    if(r.finish===1&&rep.state.trust>=90) badges.push("Trusted leader");
+    const row={x_handle:handle,candidate:byId(first.candidate_id).name,mode:first.mode,vote_share:r.share,finish_position:r.finish,trust:Math.round(rep.state.trust),zones_won:r.zonesWon,game_points:r.points,is_holder:Boolean(first.is_holder),week_key:weekKey(lastDate),day_key:lastDate,seed,streak:rep.state.streak,streak_bonus:r.sBonus,badges};
     await sb("scores",{method:"POST",body:JSON.stringify(row)});
     const challengeCode=first.challenge_code||b.challengeCode;
     if(challengeCode){
