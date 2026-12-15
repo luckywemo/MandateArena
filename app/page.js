@@ -348,15 +348,16 @@ export default function Home(){
       setMsg(`Counted ${post.engagements} engagements: ${post.likes} likes, ${post.replies} replies, ${post.reposts} reposts, ${post.quotes} quotes. That is ${post.engagements} votes and ${post.engagements} $MDT points, no cap.`);
     }catch(e){setErr(e.message);} finally{setBusy("");}
   }
-  const joinLink=()=>SITE_URL+"/?ref="+encodeURIComponent(savedHandle||"friend");
-  const shareLink=()=>SITE_URL+"/share/"+encodeURIComponent(savedHandle||"friend");
+  const joinLink=()=>SITE_URL+"/?ref="+encodeURIComponent(savedHandle||"friend")+"&v=2";
+  const shareLink=()=>SITE_URL+"/share/"+encodeURIComponent(savedHandle||"friend")+"?v=2";
   function shareText(){
     if(game?.result){
-      if(game.result.finish===1) return `I just won the presidency in Mandate Arena @mandate2027. 14 days, ${game.result.share.toFixed(1)}% of the vote, ${game.result.points} $MDT. Nigeria's hardest campaign trail, beaten. Your turn: ${shareLink()} #MandateArena`;
-      return `14 days on the campaign trail in Mandate Arena @mandate2027 — finished ${game.result.finish} as ${byId(game.candidateId).name} with ${game.result.share.toFixed(1)}% of the vote and ${game.result.points} $MDT. Harder than it looks. Prove me wrong: ${shareLink()} #MandateArena`;
+      if(game.result.finish===1) return `Just won the presidency in Mandate Arena — the 14-day Nigerian election game.\n\n${game.result.share.toFixed(1)}% of the national vote. ${game.result.points} $MDT points.\n\nThink you can beat it?\n${shareLink()}\n\n#MandateArena @mandate2027`;
+      return `Finished ${ord(game.result.finish)} of 7 in Mandate Arena — the 14-day Nigerian election game.\n\n${game.result.share.toFixed(1)}% of the vote · ${game.result.points} $MDT points.\n\nThink you can do better?\n${shareLink()}\n\n#MandateArena @mandate2027`;
     }
-    return `I'm campaigning for president in Mandate Arena @mandate2027 — 14 days, one move a day, and every like, repost and reply on this post counts as a real vote. Back me: ${xCode?xCode+" ":""}${joinLink()} #MandateArena`;
+    return `Running for president in Mandate Arena — the 14-day Nigerian election game.\n\nOne move a day. Every like, repost and reply on this post counts as a real vote.\n\nBack my campaign: ${xCode?xCode+"\n":""}${joinLink()}\n\n#MandateArena @mandate2027`;
   }
+  const verifyPost=()=>`Claiming my campaign HQ in Mandate Arena @mandate2027\n\nVerification code: ${verifyCode}\n${joinLink()}\n\n#MandateArena`;
   function nativeShare(){
     track("shared",{kind:"native"});
     const text=shareText();
@@ -485,9 +486,9 @@ export default function Home(){
             <h3>Verify you own @{savedHandle}</h3>
             <p className="muted">Get a one time code, post it from your X account with #MandateArena, then paste the post link here. Only verified handles count for prizes.</p>
             {!verifyCode?<button className="btn secondary" disabled={busy==="verify"} onClick={requestVerify}>{busy==="verify"?<><span className="spin"/> Getting code…</>:"Get my verification code"}</button>:
-            <div><p>Post this exactly:</p><p><code>Claiming my campaign HQ in Mandate Arena. {verifyCode} #MandateArena @mandate2027 {joinLink()}</code></p>
-            <p className="share-row"><a className="btn secondary" target="_blank" rel="noreferrer" href={"https://x.com/intent/post?text="+encodeURIComponent("Claiming my campaign HQ in Mandate Arena. "+verifyCode+" #MandateArena @mandate2027 "+joinLink())}>Post code on X</a>
-            <button className="btn secondary" onClick={()=>{navigator.clipboard?.writeText("Claiming my campaign HQ in Mandate Arena. "+verifyCode+" #MandateArena @mandate2027 "+joinLink());setMsg("Verification post copied.");}}>Copy post</button></p>
+            <div><p>Post this exactly:</p><p><code style={{whiteSpace:"pre-line"}}>{verifyPost()}</code></p>
+            <p className="share-row"><a className="btn secondary" target="_blank" rel="noreferrer" href={"https://x.com/intent/post?text="+encodeURIComponent(verifyPost())}>Post code on X</a>
+            <button className="btn secondary" onClick={()=>{navigator.clipboard?.writeText(verifyPost());setMsg("Verification post copied.");}}>Copy post</button></p>
             <label htmlFor="verifyUrl">Paste your verification post link</label>
             <input id="verifyUrl" type="url" value={verifyUrl} onChange={e=>setVerifyUrl(e.target.value)} placeholder="https://x.com/yourhandle/status/..."/>
             <p><button className="btn" disabled={busy==="verify"||!verifyUrl} onClick={confirmVerify}>{busy==="verify"?<><span className="spin"/> Checking your post…</>:"Verify my handle"}</button></p></div>}
@@ -646,7 +647,7 @@ export default function Home(){
           <div>
             <p>Your campaign code: <code>{xCode}</code></p>
             <p className="muted">Copy post template:</p>
-            <p><code>{shareText()}</code></p>
+            <p><code style={{whiteSpace:"pre-line"}}>{shareText()}</code></p>
             <p className="share-row">
               <a className="btn secondary" target="_blank" rel="noreferrer" onClick={()=>track("shared",{kind:"campaign"})} href={"https://x.com/intent/post?text="+encodeURIComponent(shareText())}>Post on X</a>
               <a className="btn secondary" target="_blank" rel="noreferrer" onClick={()=>track("shared",{kind:"campaign"})} href={"https://wa.me/?text="+encodeURIComponent(shareText())}>WhatsApp</a>
