@@ -111,6 +111,9 @@ export default function Home(){
   const [installEvt,setInstallEvt]=useState(null);
   const [installDismissed,setInstallDismissed]=useState(false);
   const [season,setSeason]=useState(null);
+  const [onboard,setOnboard]=useState(-1);
+  const [justFinished,setJustFinished]=useState(false);
+  const [challengeInfo,setChallengeInfo]=useState(null);
   const loaded=useRef(false);
   const prevLeaders=useRef(null);
 
@@ -134,6 +137,7 @@ export default function Home(){
         setDemoOffset(saved.demoOffset||0); setSessionToken(saved.sessionToken||"");
         if(saved.game?.travelZone) setTravelZone(saved.game.travelZone);
       }
+      if(!saved&&!localStorage.getItem("arena-onboarded")) setOnboard(0);
     }catch{}
     if(!isDemo&&saved?.savedHandle&&saved?.verified){
       try{
@@ -193,6 +197,17 @@ export default function Home(){
   useEffect(()=>{ const t=setInterval(()=>setNow(Date.now()),30000); setNow(Date.now()); return ()=>clearInterval(t); },[]);
   useEffect(()=>{ window.scrollTo({top:0,behavior:"smooth"}); },[tab]);
   useEffect(()=>{ if(!msg&&!err) return; const t=setTimeout(()=>{setMsg("");setErr("");},8000); return ()=>clearTimeout(t); },[msg,err]);
+  useEffect(()=>{ if(!justFinished) return; const t=setTimeout(()=>setJustFinished(false),3400); return ()=>clearTimeout(t); },[justFinished]);
+  useEffect(()=>{
+    const onErr=e=>track("error",{msg:String(e.message||e.error||"").slice(0,200)});
+    const onRej=e=>track("error",{msg:String(e.reason?.message||e.reason||"").slice(0,200)});
+    window.addEventListener("error",onErr); window.addEventListener("unhandledrejection",onRej);
+    return ()=>{window.removeEventListener("error",onErr);window.removeEventListener("unhandledrejection",onRej);};
+  },[]);
+  useEffect(()=>{
+    if(!game?.challengeCode){setChallengeInfo(null);return;}
+    api("/api/challenges?code="+encodeURIComponent(game.challengeCode)).then(j=>setChallengeInfo(j.challenge||null)).catch(()=>setChallengeInfo(null));
+  },[game?.challengeCode,game?.finished]);
 
   function signup(){
     setErr(""); setMsg("");
@@ -269,7 +284,7 @@ export default function Home(){
       catch(e){ setErr("Could not sync this move to the server. If it keeps failing, your final score may not save."); }
       finally{ setBusy(""); }
     }
-    if(r.finished){ if(savedHandle){ setBusy("score"); submitScore(result,r.streak,r.trust).finally(()=>setBusy("")); } else setMsg("Practice run complete. Save an X handle and start a real campaign to appear on the leaderboard."); }
+    if(r.finished){ setJustFinished(true); if(savedHandle){ setBusy("score"); submitScore(result,r.streak,r.trust).finally(()=>setBusy("")); } else setMsg("Practice run complete. Save an X handle and start a real campaign to appear on the leaderboard."); }
   }
   async function submitScore(result,streak,trust){
     const payload={handle:savedHandle,token:sessionToken,candidate:byId(game.candidateId).name,mode:game.mode,voteShare:result.share,finish:result.finish,trust:Math.round(trust),zonesWon:result.zonesWon,points:result.points,holder,seed:game.seed,challengeCode:game.challengeCode,streak,streakBonus:result.sBonus};
@@ -480,6 +495,9 @@ export default function Home(){
                 </div>
                 <p className="muted">Streak rewards: 3 days +25 points, 7 days +75, 14 days +150, added at election day. {lockedToday&&!game.finished?"Your main move for today is done. Campaign on X and come back tomorrow.":""}</p>
                 {game.promises.length>0&&<p className="banner">Promises due: {game.promises.map(p=>`${p.name}, ${fmtMoney(p.delivery)} on Day ${p.dueDay}`).join("; ")}</p>}
+                {game.challengeCode&&<p className="banner">Head to head <code>{game.challengeCode}</code>: {challengeInfo?
+                  `${challengeInfo.challenger===savedHandle?"you":("@"+(challengeInfo.challenger||"?"))} ${challengeInfo.challenger_points??"—"} vs ${challengeInfo.opponent?(challengeInfo.opponent===savedHandle?"you":"@"+challengeInfo.opponent):"opponent pending"} ${challengeInfo.opponent_points??"—"}`
+                  :"Waiting for opponent to finish. Higher $MDT wins."}</p>}
               </div>
             </div>
           </section>
@@ -520,7 +538,13 @@ export default function Home(){
             {demo&&lockedToday&&<p><button className="btn secondary" onClick={()=>{setDemoOffset(demoOffset+1);setMsg("Demo only: simulated tomorrow so you can test the full 14 days. This button disappears when Supabase is connected.");}}>Demo only: simulate tomorrow</button></p>}
           </section>}
 
-          {game.finished&&game.result&&<section className={"studio"+(game.result.finish===1?" win":"")}>
+          {game.finished&&game.result&&justFinished&&<section className="studio">
+            <p className="small" style={{fontWeight:900,letterSpacing:2,color:"#f2c94c",marginTop:0}}>ELECTION NIGHT</p>
+            <h2>Counting votes…</h2>
+            <div className="count-bar"><i/></div>
+            <p className="muted">Zones are reporting in from across the country. The ballot box opens shortly.</p>
+          </section>}
+          {game.finished&&game.result&&!justFinished&&<section className={"studio"+(game.result.finish===1?" win":"")}>
             <p className="small" style={{fontWeight:900,letterSpacing:2,color:"#f2c94c",marginTop:0}}>ELECTION DAY RESULT</p>
             <div className="ballot-stage">
               <BallotBox share={game.result.share} fx="" finished/>
@@ -609,6 +633,9 @@ export default function Home(){
             <div className="grow"><strong>@{r.handle}</strong> {r.verified?<span className="badge green">Verified</span>:<span className="badge grey">Unverified</span>} {r.holder&&<span className="badge gold">Holder</span>}
             <div className="small muted">{r.candidate||"Live X campaign"} • Game {r.game} + X {r.x}{r.refs?` + Refs ${r.refs}`:""}{r.streak?` • Streak ${r.streak} days`:""}{r.prizeRank?` • Prize rank ${r.prizeRank}`:" • No prize rank"}</div></div>
             <strong>{r.total}</strong></div>)}
+          {(()=>{const topRefs=board.filter(r=>r.refs>0).sort((a,b)=>b.refs-a.refs).slice(0,5);
+            return topRefs.length>0&&<div style={{marginTop:22}}><h3>Top recruiters</h3>
+            {topRefs.map(r=><div className="row" key={r.handle}><div className="grow"><strong>@{r.handle}</strong><div className="small muted">{r.refs} verified referral{r.refs===1?"":"s"}</div></div><strong>+{r.refs*REF_BONUS}</strong></div>)}</div>;})()}
           <p><button className="btn secondary" onClick={()=>loadBoard(boardScope)}>Refresh leaderboard</button></p>
         </section>
       </div>}
@@ -640,6 +667,22 @@ export default function Home(){
       </div>}
 
       <p className="footer">Mandate Arena • 14 day campaign game • Only a game, nothing more.</p>
+
+      {onboard>=0&&<div className="onboard-wrap" role="dialog" aria-modal="true" aria-label="How Mandate Arena works" onClick={()=>setOnboard(-1)}>
+        <div className="onboard" onClick={e=>e.stopPropagation()}>
+          {onboard===0&&<><div className="onboard-icon">🗳️</div><h2>Pick your candidate</h2>
+            <p className="muted">Seven candidates, seven home zones, seven unique traits. Everyone starts equal at 14.3% — your decisions decide the presidency.</p></>}
+          {onboard===1&&<><div className="onboard-icon">🗺️</div><h2>One move a day</h2>
+            <p className="muted">Travel a zone daily and rally, debate, promise, fundraise, endorse or attack. Rivals move every day — missing a day costs you ground and your streak.</p></>}
+          {onboard===2&&<><div className="onboard-icon">🔥</div><h2>Your likes are votes</h2>
+            <p className="muted">Post on X with your campaign code and #MandateArena — every like, reply, repost and quote counts on the leaderboard. No cap.</p></>}
+          <div className="onboard-dots">{[0,1,2].map(i=><span key={i} className={"day-dot "+(i<=onboard?"done":"")}/>)}</div>
+          <p className="share-row" style={{justifyContent:"center"}}>
+            <button className="btn secondary" onClick={()=>{setOnboard(-1);localStorage.setItem("arena-onboarded","1");}}>Skip</button>
+            <button className="btn" onClick={()=>{if(onboard<2)setOnboard(onboard+1);else{setOnboard(-1);localStorage.setItem("arena-onboarded","1");setTab("play");}}}>{onboard<2?"Next":"Start playing"}</button>
+          </p>
+        </div>
+      </div>}
     </main>
 
     <nav className="bottomnav">{nav.map(([id,label])=><button key={id} className={tab===id?"active":""} onClick={()=>setTab(id)}>{label}</button>)}</nav>

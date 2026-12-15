@@ -122,3 +122,16 @@ input[type=text]:focus,input[type=url]:focus{border-color:#0b5a3a;outline:3px so
 
 .stat b{transition:color .3s ease}
 .bar i{transition:width .9s cubic-bezier(.22,1,.36,1)}
+
+/* Onboarding modal */
+.onboard-wrap{position:fixed;inset:0;z-index:70;background:rgba(11,26,18,.62);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:20px;animation:fade .25s ease}
+.onboard{background:#fff;border-radius:20px;padding:36px 30px;max-width:430px;width:100%;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.3);animation:rise .35s ease}
+.onboard-icon{font-size:52px;margin-bottom:6px}
+.onboard h2{margin:6px 0 10px}
+.onboard-dots{display:flex;gap:6px;justify-content:center;margin:18px 0 4px}
+.onboard-dots .day-dot{width:26px}
+
+/* Vote counting reveal */
+.count-bar{height:14px;background:rgba(255,255,255,.15);border-radius:999px;overflow:hidden;margin:18px 0}
+.count-bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#f2c94c,#0b7a43);animation:countUp 3s ease-out forwards}
+@keyframes countUp{0%{width:4%}60%{width:72%}100%{width:100%}}

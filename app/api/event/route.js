@@ -1,7 +1,7 @@
 import {supabaseReady,sb,json,rateLimit,clientIp} from "@/lib/server";
 import {normaliseHandle,validHandle} from "@/lib/game";
 export const dynamic="force-dynamic";
-const ALLOWED=new Set(["visit","terms","handle_saved","verify_requested","verified","game_started","day1","day7","finished","shared","installed"]);
+const ALLOWED=new Set(["visit","terms","handle_saved","verify_requested","verified","game_started","day1","day7","finished","shared","installed","error"]);
 export async function POST(req){
   const b=await req.json().catch(()=>({}));
   const event=String(b.event||"");
