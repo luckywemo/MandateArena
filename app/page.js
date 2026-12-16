@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ZONES, CANDIDATES, MOVES, PROMISES, DEBATES, seeded, fmtMoney, normaliseHandle, validHandle, todayKey, dayDiff, SITE_URL, REF_BONUS, seasonInfo, SEASON_DAYS } from "@/lib/game";
-import { byId, initShares, national, leaderOf, applyMove, applyMissedDays, projectResult } from "@/lib/engine";
+import { ZONES, CANDIDATES, MOVES, PROMISES, DEBATES, ZONE_FX, seeded, fmtMoney, normaliseHandle, validHandle, todayKey, dayDiff, SITE_URL, REF_BONUS, seasonInfo, SEASON_DAYS } from "@/lib/game";
+import { byId, initShares, national, leaderOf, applyMove, applyMissedDays, projectResult, dilemmaFor, deliveryCost } from "@/lib/engine";
 
 const initials = (name) => name.split(" ").map(w => w[0]).slice(0,2).join("");
 function lagosDate(offset=0){ const d=new Date(todayKey()+"T12:00:00"); d.setDate(d.getDate()+offset); return d.toLocaleDateString("en-CA"); }
@@ -122,6 +122,7 @@ export default function Home(){
   const [travelZone,setTravelZone]=useState("South East");
   const [moveId,setMoveId]=useState("rally");
   const [debatePick,setDebatePick]=useState(0);
+  const [dilemmaPick,setDilemmaPick]=useState(null);
   const [promiseId,setPromiseId]=useState("jobs");
   const [attackId,setAttackId]=useState("tinubu");
   const [challengeCode,setChallengeCode]=useState("");
@@ -279,7 +280,7 @@ export default function Home(){
     const g={mode,seed,secret:"s"+Math.random().toString(36).slice(2,12)+Date.now().toString(36),challengeCode:challenge?.code||"",candidateId,day:1,funds:holder?1250:1000,energy:80,trust:holder?65:60,
       shares,endorsed:[],promises:[],streak:0,lastMoveDate:"",lastStreakDate:"",travelZone:cand.home,finished:false,result:null,fx:"",
       log:[{day:1,text:`Day 1 of 14. Your convoy starts in ${cand.home}. Travel to one zone and make one main move today.`}]};
-    setGame(g); setDemoOffset(0); setTravelZone(cand.home); setTab("play"); setLastDelta(null);
+    setGame(g); setDemoOffset(0); setTravelZone(cand.home); setTab("play"); setLastDelta(null); setDilemmaPick(null);
     prevLeaders.current=null; track("game_started",{mode});
     setBreaking(`Live: ${cand.name} campaign begins. 14 days to election day.`);
   }
@@ -303,7 +304,7 @@ export default function Home(){
     setErr(""); setMsg("");
     if(lockedToday){setErr("You have made your main move today. Campaign on X now, then come back tomorrow for Day "+game.day+".");return;}
     const cand=byId(game.candidateId);
-    const r=applyMove(game,{moveId,travelZone,debatePick,promiseId,attackId,moveDate:effectiveToday});
+    const r=applyMove(game,{moveId,travelZone,debatePick,promiseId,attackId,dilemmaPick,moveDate:effectiveToday});
     if(r.error){setErr(r.error);return;}
     const {notes,streakNote,result,...rest}=r;
     const g={...game,...rest,log:[{day:game.day,text:notes.join(" ")+streakNote},...game.log]};
@@ -317,9 +318,10 @@ export default function Home(){
     setBreaking(r.finished?`Election result: ${cand.name} finishes ${ord(result.finish)} with ${result.share.toFixed(1)}%.`
       :hl.length?hl.slice(0,3).join(" • "):`Day ${game.day} report from ${travelZone}: ${notes[0]}`);
     setMsg(r.finished?"Election day is complete. Share your score card and campaign on X.":"Day "+game.day+" complete. Your next main move unlocks tomorrow. Live X campaign is open all day.");
+    setDilemmaPick(null);
     if(savedHandle){
       setBusy("move");
-      try{ await api("/api/moves",{handle:savedHandle,token:sessionToken,seed:game.seed,secret:game.secret,day:game.day,mode:game.mode,candidateId:game.candidateId,holder,challengeCode:game.challengeCode,moveId,travelZone,debatePick,promiseId,attackId}); }
+      try{ await api("/api/moves",{handle:savedHandle,token:sessionToken,seed:game.seed,secret:game.secret,day:game.day,mode:game.mode,candidateId:game.candidateId,holder,challengeCode:game.challengeCode,moveId,travelZone,debatePick,promiseId,attackId,dilemmaPick}); }
       catch(e){ setErr("Could not sync this move to the server. If it keeps failing, your final score may not save."); }
       finally{ setBusy(""); }
     }
@@ -547,7 +549,7 @@ export default function Home(){
                 </p>}
                 {game.rivalMoves&&<p className="muted small">Rivals campaigned today: {game.rivalMoves.map(m=>byId(m.id).name+" → "+m.zone).join(" · ")}</p>}
                 <p className="muted">Streak rewards: 3 days +25 points, 7 days +75, 14 days +150, added at election day. {lockedToday&&!game.finished?"Your main move for today is done. Campaign on X and come back tomorrow.":""}</p>
-                {game.promises.length>0&&<p className="banner">Promises due: {game.promises.map(p=>`${p.name}, ${fmtMoney(p.delivery)} on Day ${p.dueDay}`).join("; ")}</p>}
+                {game.promises.length>0&&<p className="banner">Promises due: {game.promises.map(p=>`${p.name}, ${fmtMoney(deliveryCost(p))} on Day ${p.dueDay}`).join("; ")}</p>}
                 {game.challengeCode&&<p className="banner">Head to head <code>{game.challengeCode}</code>: {challengeInfo?
                   `${challengeInfo.challenger===savedHandle?"you":("@"+(challengeInfo.challenger||"?"))} ${challengeInfo.challenger_points??"—"} vs ${challengeInfo.opponent?(challengeInfo.opponent===savedHandle?"you":"@"+challengeInfo.opponent):"opponent pending"} ${challengeInfo.opponent_points??"—"}`
                   :"Waiting for opponent to finish. Higher $MDT wins."}</p>}
@@ -557,7 +559,7 @@ export default function Home(){
 
           <section className="section">
             <h2>The Campaign Trail</h2>
-            <p className="muted">Your convoy is in <strong>{travelZone}</strong> today. Rival convoys are marked on their home zones and move every day.</p>
+            <p className="muted">Your convoy is in <strong>{travelZone}</strong> today. Rival convoys are marked on their home zones and move every day.{ZONE_FX[travelZone]?.blurb?` Zone intel — ${travelZone}: ${ZONE_FX[travelZone].blurb}.`:""}</p>
             <CampaignMap shares={game.shares} playerId={game.candidateId} travelZone={travelZone} onZone={game.finished?null:setTravelZone} colourblind={settings.colourblind}/>
           </section>
 
@@ -580,11 +582,21 @@ export default function Home(){
               </div>
             </div>}
             {moveId==="promise"&&<div style={{marginTop:18}}><h3>Choose your promise</h3><div className="grid grid2">
-              {PROMISES.map(p=><button key={p.id} className={"card "+(promiseId===p.id?"selected":"")} onClick={()=>setPromiseId(p.id)}><strong>{p.name}</strong><p className="muted small" style={{margin:0}}>Delivery {fmtMoney(p.delivery)} due in 2 days, on Day {game.day+2}.</p></button>)}
+              {PROMISES.map(p=><button key={p.id} className={"card "+(promiseId===p.id?"selected":"")} onClick={()=>setPromiseId(p.id)}><strong>{p.name}</strong><p className="muted small" style={{margin:0}}>Delivery {fmtMoney(deliveryCost({delivery:p.delivery,zone:travelZone}))} due in 2 days, on Day {game.day+2}.</p></button>)}
             </div></div>}
             {moveId==="attack"&&<div style={{marginTop:18}}><h3>Choose the rival</h3><div className="grid grid2">
               {CANDIDATES.filter(c=>c.id!==game.candidateId).map(c=><button key={c.id} className={"card "+(attackId===c.id?"selected":"")} onClick={()=>setAttackId(c.id)}><span className="badge" style={{background:c.color}}>{c.party}</span> <strong>{c.name}</strong><p className="muted small" style={{margin:0}}>On {nat[c.id].toFixed(1)}% nationally.</p></button>)}
             </div></div>}
+
+            {(()=>{const dl=dilemmaFor(game.seed,game.day);if(!dl)return null;
+              return <div className="studio" style={{marginTop:18}}>
+                <p className="small" style={{fontWeight:900,letterSpacing:2,color:"#f2c94c",marginTop:0}}>HEADQUARTERS BRIEFING</p>
+                <h2>{dl.q}</h2>
+                <div className="grid">
+                  {dl.opts.map((o,i)=><button key={i} className={"card "+(dilemmaPick===i?"selected":"")} onClick={()=>setDilemmaPick(dilemmaPick===i?null:i)}>{o.t}</button>)}
+                </div>
+                <p className="muted small">Optional — your call rides along with today's move. Tap again to skip.</p>
+              </div>;})()}
 
             <p style={{marginTop:22}}><button className="btn big" disabled={lockedToday||busy==="move"||busy==="score"} onClick={playDay}>{busy==="move"?<><span className="spin"/> Syncing move…</>:busy==="score"?<><span className="spin"/> Counting votes…</>:lockedToday?"Main move done today":`Confirm Day ${game.day} move`}</button></p>
             {lockedToday&&<p className="muted">Next move unlocks {unlockLeft>0?`in ${Math.floor(unlockLeft/3600000)}h ${Math.floor(unlockLeft%3600000/60000)}m`:"soon"} at Lagos midnight.</p>}

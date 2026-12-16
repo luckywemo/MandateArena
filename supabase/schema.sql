@@ -137,3 +137,7 @@ alter table public.events enable row level security;
 -- Meta badges on finished runs (President-elect, Zone sweep, ...). Computed
 -- server-side at score time; display-only, never trusted from the client.
 alter table public.scores add column if not exists badges jsonb not null default '[]';
+
+-- Dilemma ("headquarters briefing") choice bundled with each day's move;
+-- replayed deterministically alongside move_id/debate_pick.
+alter table public.moves add column if not exists dilemma_pick int;

@@ -28,7 +28,7 @@ export async function POST(req){
     if(prev&&prev[0]&&prev[0].move_date===today) return json({error:"You already played today."},409);
     if(prev&&prev[0]&&(prev[0].candidate_id!==candId||prev[0].mode!==mode||Boolean(prev[0].is_holder)!==Boolean(b.holder)))
       return json({error:"Campaign data changed mid-game."},409);
-    await sb("moves",{method:"POST",body:JSON.stringify({x_handle:handle,seed,day,move_date:today,move_id:String(b.moveId),travel_zone:b.travelZone,debate_pick:b.debatePick??null,promise_id:b.promiseId?String(b.promiseId):null,attack_id:b.attackId?String(b.attackId):null,candidate_id:candId,mode,is_holder:Boolean(b.holder),challenge_code:String(b.challengeCode||""),move_secret:secret})});
+    await sb("moves",{method:"POST",body:JSON.stringify({x_handle:handle,seed,day,move_date:today,move_id:String(b.moveId),travel_zone:b.travelZone,debate_pick:b.debatePick??null,promise_id:b.promiseId?String(b.promiseId):null,attack_id:b.attackId?String(b.attackId):null,dilemma_pick:b.dilemmaPick??null,candidate_id:candId,mode,is_holder:Boolean(b.holder),challenge_code:String(b.challengeCode||""),move_secret:secret})});
     return json({ok:true,demo:false});
   }catch(e){return json({error:e.message},500);}
 }
